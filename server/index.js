@@ -564,17 +564,21 @@ function collegaSocket(socket, { publicUrl, random, ora, ip = null, chiaveAdmin 
       ctx.giocatoreId = esito.giocatore.id;
       const eventi = [...esito.eventi, ...(ctx.admin ? stanze.rendiAdmin(stanza, ctx.giocatoreId, { ora }) : [])];
       invia(socket, messaggioEntrato(stanza, esito.giocatore));
-      return stanze.diffondiAggiornamento(stanza, eventi);
+      // Agli altri solo gli eventi nuovi; a chi entra la cronaca della sala intera.
+      return stanze.diffondiAggiornamento(stanza, eventi, { completoPer: socket });
     },
 
     riconnetti(m) {
       if (inStanza()) {
         // Stesso giocatore che ripete riconnetti sullo stesso socket: rimandiamo
-        // semplicemente entrato + stato invece di rispondere con un errore.
+        // semplicemente entrato + stato invece di rispondere con un errore. La
+        // cronaca completa questo socket l'ha già avuta entrando o rientrando:
+        // basta lo stato con la coda (pochi KB invece di decine a ogni ripetizione).
         const g = ctx.stanza.giocatori.get(ctx.giocatoreId);
         if (g && ctx.stanza.codice === m.codice && g.token === m.token) {
           invia(socket, messaggioEntrato(ctx.stanza, g));
-          return statoAlMittente(ctx.stanza);
+          const stato = stanze.statoPerClient(ctx.stanza, { coda: true });
+          return invia(socket, { tipo: 'stato', versione: stato.versione, stato });
         }
         return inviaErrore(socket, 'GIA_IN_STANZA', { rif: m.rif });
       }
@@ -589,10 +593,11 @@ function collegaSocket(socket, { publicUrl, random, ora, ip = null, chiaveAdmin 
       ctx.giocatoreId = esito.giocatore.id;
       if (ctx.admin) esito.eventi.push(...stanze.rendiAdmin(esito.stanza, ctx.giocatoreId, { ora }));
       invia(socket, messaggioEntrato(esito.stanza, esito.giocatore));
-      // Prima lo stato con la cronaca completa a chi rientra, poi il broadcast
-      // (che include anche questo socket): evento connessione + stato breve.
+      // Prima lo stato con la cronaca completa a chi rientra, poi il broadcast:
+      // evento connessione a tutti, stato con gli eventi nuovi solo agli altri
+      // (chi rientra ha appena ricevuto quello completo, con la stessa versione).
       statoAlMittente(esito.stanza);
-      return stanze.diffondiAggiornamento(esito.stanza, esito.eventi);
+      return stanze.diffondiAggiornamento(esito.stanza, esito.eventi, { giaAggiornato: socket });
     },
 
     impostaRegole(m) {
@@ -605,6 +610,15 @@ function collegaSocket(socket, { publicUrl, random, ora, ip = null, chiaveAdmin 
     avviaPartita(m) {
       if (!inStanza()) return inviaErrore(socket, 'NON_IN_STANZA', { rif: m.rif });
       const esito = stanze.avvia(ctx.stanza, ctx.giocatoreId, { random, ora, regole: m.regole });
+      if (esito.errore) return inviaErrore(socket, esito.errore.codice, extraErrore(esito.errore, m.rif));
+      return stanze.diffondiAggiornamento(ctx.stanza, esito.eventi);
+    },
+
+    rivincita(m) {
+      // A partita finita, al posto della chiusura: tutti i collegati tornano
+      // in sala d'attesa (evento `rivincita`, poi lo stato di lobby).
+      if (!inStanza()) return inviaErrore(socket, 'NON_IN_STANZA', { rif: m.rif });
+      const esito = stanze.rivincita(ctx.stanza, ctx.giocatoreId, { ora });
       if (esito.errore) return inviaErrore(socket, esito.errore.codice, extraErrore(esito.errore, m.rif));
       return stanze.diffondiAggiornamento(ctx.stanza, esito.eventi);
     },
@@ -896,20 +910,27 @@ function avvia({ port = Number(process.env.PORT) || 3000, host = process.env.HOS
   });
 }
 
-/** Chiusura ordinata su SIGINT/SIGTERM: salva le partite, avvisa i client e libera la porta. */
+/** Segnali che fermano il server con la chiusura ordinata. */
+const SEGNALI_ARRESTO = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+
+/**
+ * Chiusura ordinata su SIGINT (Ctrl+C), SIGTERM e SIGHUP (finestra del
+ * Terminale chiusa): salva le partite, avvisa i client e libera la porta.
+ */
 function arrestoOrdinato(server, wss, salvataggioAttivo = null) {
   let inCorso = false;
   const arresta = (segnale) => {
     if (inCorso) process.exit(1);
     inCorso = true;
-    console.log(`\n${segnale}: chiusura del server…`);
-    if (salvataggioAttivo) salvataggioAttivo.salvaOra();
+    // Prima di tutto il salvataggio (sincrono): con SIGHUP il terminale non
+    // c'è più, e anche solo scrivere un messaggio può fallire.
+    if (salvataggioAttivo) salvataggioAttivo.salvaOra({ comunque: true });
+    try { console.log(`\n${segnale}: chiusura del server…`); } catch { /* terminale già chiuso */ }
     if (wss) for (const s of wss.clients) { try { s.close(1001, 'Server in arresto'); } catch { /* ignora */ } }
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   };
-  process.on('SIGINT', () => arresta('SIGINT'));
-  process.on('SIGTERM', () => arresta('SIGTERM'));
+  for (const segnale of SEGNALI_ARRESTO) process.on(segnale, () => arresta(segnale));
 }
 
 if (require.main === module) {

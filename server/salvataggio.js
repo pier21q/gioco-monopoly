@@ -34,9 +34,31 @@ function percorsoDaAmbiente(valore, radiceProgetto) {
   return path.resolve(String(valore));
 }
 
-/** Testo JSON del salvataggio per le stanze attuali. */
-function serializza(stanze) {
-  return JSON.stringify({ formato: VERSIONE_FORMATO, salvatoIl: Date.now(), stanze: stanze.esporta() });
+/** Testo JSON del salvataggio per le stanze attuali (o per un elenco già esportato). */
+function serializza(stanze, elenco = stanze.esporta()) {
+  return JSON.stringify({ formato: VERSIONE_FORMATO, salvatoIl: Date.now(), stanze: elenco });
+}
+
+/**
+ * Segno leggero di una stanza esportata, per capire se è cambiata senza
+ * serializzarne lo stato (decine di KB a stanza): lo stato si confronta per
+ * identità, perché le stanze non lo modificano mai sul posto ma ne creano uno
+ * nuovo a ogni cambiamento; il resto (host, admin, giocatori con i token,
+ * versione e ora dello stato) sta in una stringa di poche centinaia di byte.
+ */
+function segno(s) {
+  const stato = s.stato || {};
+  return {
+    stato: s.stato,
+    resto: JSON.stringify([s.codice, s.hostId, s.creataIl, s.aggiornataIl, s.creataDa, s.maiUsata, s.adminId, s.giocatori,
+      stato.versione, stato.aggiornataIl, stato.fase]),
+  };
+}
+
+/** I segni di adesso coincidono con quelli dell'ultimo salvataggio? */
+function stessiSegni(prima, dopo) {
+  return Array.isArray(prima) && prima.length === dopo.length
+    && dopo.every((x, i) => x.stato === prima[i].stato && x.resto === prima[i].resto);
 }
 
 /** Scrive `testo` in `percorso` in modo atomico, con permessi 600. */
@@ -106,26 +128,27 @@ function caricaSenzaPerdere(percorso, stanze, { ora = Date.now } = {}) {
 
 /**
  * Avvia il salvataggio periodico. Ritorna { salvaOra, ferma }: `salvaOra` è
- * sincrona, da chiamare anche alla chiusura del server.
+ * sincrona, da chiamare anche alla chiusura del server. A ogni giro guarda i
+ * segni delle stanze (vedi `segno`) e serializza e scrive solo se qualcosa è
+ * cambiato dall'ultima scrittura riuscita; `salvaOra({ comunque: true })`
+ * scrive in ogni caso (alla chiusura del server, per non dipendere dal confronto).
  */
 function avvia(percorso, stanze, { intervallo = INTERVALLO_MS } = {}) {
-  let ultimo = null;
-  const salvaOra = () => {
-    let testo;
+  let ultimi = null;
+  const salvaOra = ({ comunque = false } = {}) => {
     try {
-      testo = serializza(stanze);
-      // salvatoIl cambia sempre: si confronta solo il contenuto delle stanze.
-      const contenuto = testo.slice(testo.indexOf('"stanze"'));
-      if (contenuto === ultimo) return false;
-      scriviAtomico(percorso, testo);
-      ultimo = contenuto;
+      const elenco = stanze.esporta();
+      const segni = elenco.map(segno);
+      if (!comunque && stessiSegni(ultimi, segni)) return false;
+      scriviAtomico(percorso, serializza(stanze, elenco));
+      ultimi = segni;
       return true;
     } catch (e) {
       console.error('[salvataggio] scrittura non riuscita', percorso, e.message);
       return false;
     }
   };
-  const timer = setInterval(salvaOra, intervallo);
+  const timer = setInterval(() => salvaOra(), intervallo);
   timer.unref();
   return { salvaOra, ferma: () => clearInterval(timer) };
 }

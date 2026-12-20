@@ -79,6 +79,19 @@ function comeArray(x) {
 }
 
 let contatoreId = 0;
+/** Una media query vale adesso? (false fuori dal browser o se non è supportata). */
+function media(query) {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
+  } catch {
+    return false;
+  }
+}
+
+const movimentoRidotto = () => media('(prefers-reduced-motion: reduce)');
+/** Schermo che si usa con le dita: il focus su un campo apre la tastiera. */
+const aTocco = () => media('(pointer: coarse)');
+
 export function nuovoId(prefisso = 'pn') {
   contatoreId += 1;
   return `${prefisso}-${contatoreId}`;
@@ -135,6 +148,38 @@ export function giocatoreDa(p, id) {
 }
 
 /** "a" davanti a un nome: "ad Anna", "alla banca", "a Bruno". */
+/**
+ * La sigla sulla pedina di ciascun giocatore: l'iniziale, oppure le prime due
+ * lettere quando due giocatori cominciano con la stessa (Pier e Paola → «Pi»
+ * e «Pa»); se nemmeno così si distinguono, l'iniziale e un numero.
+ * @returns {Map<string, string>} id → sigla
+ */
+export function sigleGiocatori(giocatori) {
+  const lista = Array.isArray(giocatori) ? giocatori.filter(Boolean) : [];
+  const pulito = (g) => String(g.nome || '?').trim() || '?';
+  const iniziale = (g) => [...pulito(g)][0].toUpperCase();
+  const gruppi = new Map();
+  for (const g of lista) {
+    const k = iniziale(g);
+    if (!gruppi.has(k)) gruppi.set(k, []);
+    gruppi.get(k).push(g);
+  }
+  const out = new Map();
+  for (const [k, gruppo] of gruppi) {
+    if (gruppo.length === 1) {
+      out.set(gruppo[0].id, k);
+      continue;
+    }
+    const due = gruppo.map((g) => {
+      const lettere = [...pulito(g)];
+      return k + (lettere[1] || '').toLowerCase();
+    });
+    const distinte = new Set(due).size === due.length && due.every((s) => s.length === 2);
+    gruppo.forEach((g, i) => out.set(g.id, distinte ? due[i] : `${k}${i + 1}`));
+  }
+  return out;
+}
+
 export function aChi(nome) {
   const n = String(nome ?? '');
   if (n === 'la banca') return 'alla banca';
@@ -790,7 +835,40 @@ export function aperto() {
   // Un dialogo appena chiuso resta `corrente` fino all'evento 'close', che il
   // browser manda dopo: per chi chiede è già chiuso (es. asta finita e subito
   // un'altra in coda, che altrimenti non si aprirebbe).
-  return corrente && !corrente.chiuso ? corrente.tipo : null;
+  return corrente && !corrente.chiuso && !corrente.inUscita ? corrente.tipo : null;
+}
+
+/**
+ * Le finestre modali stanno nel "top layer" del browser, sopra a tutto: una
+ * notifica rimasta nella pagina finirebbe sotto la finestra (e non si potrebbe
+ * toccare). Finché una finestra è aperta il contenitore #toast le viene
+ * affidato e mostrato come popover, che nel top layer sta sopra la finestra;
+ * alla chiusura torna al suo posto nella pagina.
+ */
+let casaToast = null;
+
+function ospitaToast(dialog) {
+  const box = typeof document !== 'undefined' ? document.getElementById('toast') : null;
+  if (!box || typeof box.showPopover !== 'function') return;
+  if (!casaToast) casaToast = { genitore: box.parentNode, dopo: box.nextSibling };
+  if (!box.hasAttribute('popover')) box.setAttribute('popover', 'manual');
+  const dest = dialog || casaToast.genitore;
+  if (dest && box.parentNode !== dest) {
+    if (dialog) dialog.append(box);
+    else dest.insertBefore(box, casaToast.dopo && casaToast.dopo.parentNode === dest ? casaToast.dopo : null);
+  }
+  toastInPrimoPiano(box);
+}
+
+/** Dentro una finestra aperta le notifiche si vedono solo come popover (sopra la finestra). */
+function toastInPrimoPiano(box) {
+  if (!box || typeof box.showPopover !== 'function' || !box.hasAttribute('popover')) return;
+  try {
+    const dentro = !!box.closest('dialog[open]');
+    const aperto = box.matches(':popover-open');
+    if (dentro && box.children.length && !aperto) box.showPopover();
+    else if (aperto && (!dentro || !box.children.length)) box.hidePopover();
+  } catch { /* nodo staccato o popover non disponibile: la notifica resta nella pagina */ }
 }
 
 /** Riceve l'ultimo StatoClient: aggiorna o chiude il dialogo aperto. */
@@ -800,9 +878,22 @@ export function aggiorna(statoClient, dispatch) {
   if (!corrente) return;
   const ctx = corrente;
   const p = partitaDi(statoClient);
+  if (ctx.inUscita) return;
   if (ctx.def.valido && !ctx.def.valido(ctx)) {
     const dopo = ctx.def.quandoNonValido;
-    ctx.chiudi();
+    // Com'è andata (es. chi si è aggiudicato l'asta) resta un attimo a schermo
+    // prima che la finestra si chiuda da sola.
+    const esito = ctx.def.esito ? ctx.def.esito(ctx) : null;
+    if (esito) {
+      ctx.inUscita = true;
+      ctx.corpoEl.replaceChildren(...comeArray(esito));
+      ctx.piedeEl.replaceChildren(chiudiPulsante(ctx, 'Chiudi', { primario: true }));
+      ctx.piedeEl.hidden = false;
+      const t = setTimeout(() => ctx.chiudi(), DURATA_ESITO);
+      if (t && typeof t.unref === 'function') t.unref();
+    } else {
+      ctx.chiudi();
+    }
     if (dopo) dopo(ctx);
     return;
   }
@@ -829,6 +920,11 @@ export function chiudiTutti() {
  */
 /** Finestre in cui si decide qualcosa: aprirle allunga il tempo per finire il turno. */
 const DIALOGHI_DECISIONE = new Set(['gestione', 'dettaglioCasella', 'scambio']);
+
+/** Per quanto resta a schermo l'esito di una finestra che si chiude da sola. */
+const DURATA_ESITO = 2600;
+/** Durata dell'uscita animata di una finestra (come `dlg-esce` in pannelli.css). */
+const DURATA_USCITA = 150;
 
 /**
  * Va chiesto più tempo al server? Sì se apro una finestra in cui si decide
@@ -890,13 +986,33 @@ export function apri(tipo, dati = {}, dispatch) {
     },
     ridisegna() { ridisegna(ctx); },
     chiudi({ silenzioso = false } = {}) {
-      if (ctx.chiuso) return;
+      if (ctx.chiuso) {
+        // Sta già uscendo: chi apre un'altra finestra la toglie subito.
+        if (silenzioso && ctx.timerUscita) {
+          ctx.silenzioso = true;
+          togli();
+        }
+        return;
+      }
       ctx.chiuso = true;
       ctx.silenzioso = silenzioso;
-      if (dialog.open) dialog.close();
-      else dialog.dispatchEvent(new Event('close'));
+      if (silenzioso || !dialog.open || movimentoRidotto()) {
+        togli();
+        return;
+      }
+      // Un attimo per uscire: la finestra scende e sfuma invece di sparire.
+      // Mentre esce non si preme più niente: un secondo clic non rifà l'azione.
+      dialog.classList.add('dlg--uscita');
+      dialog.inert = true;
+      ctx.timerUscita = setTimeout(togli, DURATA_USCITA);
     },
   };
+  function togli() {
+    if (ctx.timerUscita) clearTimeout(ctx.timerUscita);
+    ctx.timerUscita = null;
+    if (dialog.open) dialog.close();
+    else dialog.dispatchEvent(new Event('close'));
+  }
   ctx.versione = ctx.p ? ctx.p.versione : null;
   if (def.prepara) def.prepara(ctx);
   if (def.valido && !def.valido(ctx)) {
@@ -906,7 +1022,9 @@ export function apri(tipo, dati = {}, dispatch) {
 
   chiudiBtn.addEventListener('click', () => ctx.chiudi());
   dialog.addEventListener('cancel', (e) => {
-    if (def.nonAnnullabile) e.preventDefault();
+    // Esc passa da chiudi(), così anche da tastiera la finestra esce animata.
+    e.preventDefault();
+    if (!def.nonAnnullabile) ctx.chiudi();
   });
   // Click sullo sfondo (fuori dal quadro) = chiudi.
   dialog.addEventListener('mousedown', (e) => {
@@ -928,8 +1046,11 @@ export function apri(tipo, dati = {}, dispatch) {
   });
   dialog.addEventListener('close', () => {
     ctx.chiuso = true;
-    dialog.remove();
+    if (ctx.timerUscita) clearTimeout(ctx.timerUscita);
     if (corrente === ctx) corrente = null;
+    // Le notifiche escono da questa finestra prima che venga tolta dalla pagina.
+    if (dialog.querySelector('#toast')) ospitaToast(corrente && corrente.dialog.open ? corrente.dialog : null);
+    dialog.remove();
     if (!ctx.silenzioso) {
       if (def.dopoChiusura) def.dopoChiusura(ctx);
       let torna = ctx.focusPrecedente;
@@ -947,6 +1068,7 @@ export function apri(tipo, dati = {}, dispatch) {
   corrente = ctx;
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
+  if (dialog.open) ospitaToast(dialog);
 
   const iniziale = dialog.querySelector('[autofocus]')
     || (def.focusIniziale && def.focusIniziale(ctx))
@@ -1044,11 +1166,24 @@ export function contoAllaRovescia(alle, durataMs, etichetta) {
     el('span', { class: 'tempo__etichetta', text: etichetta }),
     el('span', { class: 'tempo__barra', 'aria-hidden': 'true' }, riempimento),
     numero);
+  const frazione = (resta) => (durataMs > 0 ? Math.min(1, resta / durataMs) : 0);
+  // La barra la muove il browser con una sola animazione (niente stile riscritto
+  // quattro volte al secondo); senza animazioni scende a scatti, una volta al secondo.
+  const fermo = movimentoRidotto();
+  const all0 = Math.max(0, alle - Date.now());
+  if (!fermo) {
+    riempimento.style.setProperty('--da', String(frazione(all0)));
+    riempimento.style.animationDuration = `${Math.max(1, Math.round(all0))}ms`;
+    riempimento.classList.add('tempo__riempimento--scorre');
+  }
+  let ultimo = null;
   const aggiornaTempo = () => {
     const resta = Math.max(0, alle - Date.now());
     const secondi = Math.ceil(resta / 1000);
+    if (secondi === ultimo) return;
+    ultimo = secondi;
     numero.textContent = formattaSecondi(secondi);
-    riempimento.style.transform = `scaleX(${durataMs > 0 ? Math.min(1, resta / durataMs) : 0})`;
+    if (fermo) riempimento.style.transform = `scaleX(${frazione(resta)})`;
     box.classList.toggle('tempo--poco', secondi <= 10);
   };
   aggiornaTempo();
@@ -1142,7 +1277,7 @@ TIPI.dettaglioCasella = {
           dettaglio: `+${euro(blocco ? blocco.ricavo : c.costoCasa / 2)}`,
           chiave: 'dc-vendi',
           motivo: motivoVendi(p, mio, indice),
-          onclick: () => ctx.invia({ tipo: 'vendiCasa', casella: indice }),
+          ...inDueTocchi(ctx, 'dc-vendi', () => ctx.invia({ tipo: 'vendiCasa', casella: indice })),
         }));
       }
       if (s.ipotecata) {
@@ -1159,15 +1294,55 @@ TIPI.dettaglioCasella = {
           dettaglio: `+${euro(c.ipoteca)}`,
           chiave: 'dc-ipoteca',
           motivo: motivoIpoteca(p, mio, indice),
-          onclick: () => ctx.invia({ tipo: 'ipoteca', casella: indice }),
+          ...inDueTocchi(ctx, 'dc-ipoteca', () => ctx.invia({ tipo: 'ipoteca', casella: indice })),
         }));
       }
     }
     out.push(chiudiPulsante(ctx, 'Chiudi', { primario: out.length === 0 }));
     return out;
   },
-  focusIniziale: (ctx) => ctx.piedeEl.querySelector('.btn'),
+  // Mai su un pulsante bloccato: il suo suggerimento coprirebbe la scheda appena aperta.
+  focusIniziale: (ctx) => ctx.piedeEl.querySelector('.btn:not([aria-disabled="true"])'),
 };
+
+/** Per quanto un pulsante resta "armato" in attesa del secondo tocco. */
+export const ATTESA_SECONDO_TOCCO_MS = 4000;
+
+/** Il pulsante `chiave` aspetta il secondo tocco? */
+export function armato(stato, chiave, ora = Date.now()) {
+  return !!stato && stato.chiave === chiave && ora < stato.scade;
+}
+
+/**
+ * Vendere una casa (a metà prezzo) e ipotecare fanno perdere soldi: il primo
+ * tocco non fa niente se non chiedere conferma sullo stesso pulsante, il
+ * secondo esegue. Dopo qualche secondo senza conferma torna com'era.
+ * Ritorna le proprietà da passare a pulsante(): onclick, e testo/classe se armato.
+ */
+function inDueTocchi(ctx, chiave, esegui) {
+  const pronto = armato(ctx.armato, chiave);
+  return {
+    ...(pronto ? { testo: 'Tocca ancora per confermare', classe: 'btn--armato' } : {}),
+    onclick: () => {
+      if (armato(ctx.armato, chiave)) {
+        ctx.armato = null;
+        esegui();
+        ridisegna(ctx);
+        return;
+      }
+      const mio = { chiave, scade: Date.now() + ATTESA_SECONDO_TOCCO_MS };
+      ctx.armato = mio;
+      ridisegna(ctx);
+      ctx.annuncia('Tocca ancora per confermare');
+      const t = setTimeout(() => {
+        if (ctx.armato !== mio || ctx.chiuso) return;
+        ctx.armato = null;
+        ridisegna(ctx);
+      }, ATTESA_SECONDO_TOCCO_MS);
+      if (t && typeof t.unref === 'function') t.unref();
+    },
+  };
+}
 
 // --- Acquisto -------------------------------------------------------------
 
@@ -1303,6 +1478,15 @@ TIPI.asta = {
   },
   valido: (ctx) => !!ctx.p && ctx.p.fase === 'asta' && !!ctx.p.asta && (ctx.rif == null || ctx.p.asta.iniziataIl === ctx.rif),
   titolo: (ctx) => `Asta per ${CASELLE[ctx.indice].nome}`,
+  // Asta chiusa: prima di sparire la finestra dice com'è andata.
+  esito(ctx) {
+    const fine = esitoAsta(ctx.p, ctx.indice, ctx.mio);
+    if (!fine) return null;
+    ctx.annuncia(`${fine.titolo}. ${fine.dettaglio}`);
+    return el('div', { class: `asta-esito${fine.mia ? ' asta-esito--mia' : ''}`, role: 'status' },
+      el('p', { class: 'asta-esito__titolo', text: fine.titolo }),
+      el('p', { class: 'asta-esito__dettaglio', text: fine.dettaglio }));
+  },
   aggiorna(ctx) {
     const asta = ctx.p.asta;
     const firma = `${asta.offertaMassima}|${asta.migliorOfferenteId}`;
@@ -1366,6 +1550,9 @@ TIPI.asta = {
       parti.push(avviso('Non partecipi a questa asta: puoi seguirla da qui.'));
     } else if (passato) {
       parti.push(avviso('Hai passato: segui come va a finire.'));
+    } else if (io.denaro < minimo) {
+      // Niente campo né rilanci che non si possono usare: resta solo da passare.
+      parti.push(avviso(`Per rilanciare servono almeno ${euro(minimo)} e ne hai ${euro(io.denaro)}: puoi solo passare.`, 'avviso'));
     } else {
       const idErr = nuovoId('err');
       const idAiuto = nuovoId('aiuto');
@@ -1379,7 +1566,7 @@ TIPI.asta = {
       const rapidi = RILANCI_RAPIDI.map((n) => {
         const { importo, motivo } = rilancioRapido(asta, io.denaro, n, mio);
         const btn = pulsante({
-          testo: `+${n}`, dettaglio: euro(importo), motivo, chiave: `asta-piu-${n}`, classe: 'btn--piccolo',
+          testo: `+${n}`, dettaglio: euro(importo), motivo, chiave: `asta-piu-${n}`, classe: 'btn--rilancio',
           onclick: () => {
             const ora = rilancioRapido(ctx.p.asta, ctx.io.denaro, n, ctx.mio);
             if (!ora.motivo) ctx.invia({ tipo: 'offertaAsta', importo: ora.importo });
@@ -1410,11 +1597,8 @@ TIPI.asta = {
         el('div', { class: 'asta-rapidi__pulsanti' }, rapidi)),
       el('label', { for: campo.id, class: 'etichetta-campo', text: 'Oppure scrivi la tua offerta in euro' }),
       el('div', { class: 'asta-modulo__riga' }, campo,
-        el('button', {
-          type: 'submit', class: 'btn btn--primario', dataset: { chiave: 'asta-offri' },
-          disabled: io.denaro < minimo, text: 'Offri',
-        })),
-      el('p', { class: 'aiuto-campo', id: idAiuto, text: io.denaro < minimo ? `Ti servirebbero almeno ${euro(minimo)}: hai ${euro(io.denaro)}.` : `Minimo ${euro(minimo)}, massimo ${euro(io.denaro)} (il tuo denaro).` }),
+        el('button', { type: 'submit', class: 'btn btn--primario', dataset: { chiave: 'asta-offri' }, text: 'Offri' })),
+      el('p', { class: 'aiuto-campo', id: idAiuto, text: `Minimo ${euro(minimo)}, massimo ${euro(io.denaro)} (il tuo denaro).` }),
       errore);
       parti.push(modulo);
     }
@@ -1432,9 +1616,15 @@ TIPI.asta = {
     const passato = ctx.p.asta.passati.includes(ctx.mio);
     const out = [];
     if (partecipa && !passato) {
+      // «Passa» fa uscire dall'asta, «Nascondi» chiude solo la finestra: non
+      // devono sembrare la stessa cosa. Chi non può rilanciare ha solo «Passa».
+      const senzaSoldi = !!ctx.io && ctx.io.denaro < minimoAsta(ctx.p.asta);
       out.push(pulsante({
         testo: 'Passa',
+        dettaglio: 'esci dall’asta',
         chiave: 'asta-passa',
+        classe: 'btn--passa',
+        primario: senzaSoldi,
         motivo: motivoAzione(ctx.p, ctx.mio, 'passaAsta'),
         onclick: () => ctx.invia({ tipo: 'passaAsta' }),
       }));
@@ -1442,8 +1632,50 @@ TIPI.asta = {
     out.push(chiudiPulsante(ctx, partecipa && !passato ? 'Nascondi' : 'Chiudi'));
     return out;
   },
-  focusIniziale: (ctx) => ctx.dialog.querySelector('input[name="importo"]'),
+  focusIniziale(ctx) {
+    const libero = (sel) => ctx.dialog.querySelector(`${sel}:not([aria-disabled="true"])`);
+    const dove = focusAsta({
+      tocco: aTocco(),
+      campo: !!ctx.dialog.querySelector('input[name="importo"]'),
+      rilancio: !!libero('.asta-rapidi .btn'),
+    });
+    if (dove === 'campo') return ctx.dialog.querySelector('input[name="importo"]');
+    if (dove === 'rilancio') return libero('.asta-rapidi .btn');
+    return ctx.piedeEl.querySelector('[data-chiave="asta-passa"]') || null;
+  },
 };
+
+/**
+ * Dove va il focus quando si apre l'asta. Con il mouse nel campo dell'offerta,
+ * pronto per scrivere; sui telefoni no, perché aprirebbe la tastiera sopra
+ * l'asta: lì va al primo rilancio rapido che si può fare. Chi non può
+ * rilanciare (o segue soltanto) parte da «Passa» o da «Chiudi».
+ * @returns {'campo'|'rilancio'|'piede'}
+ */
+export function focusAsta({ tocco, campo, rilancio }) {
+  if (campo && !tocco) return 'campo';
+  if (rilancio) return 'rilancio';
+  return 'piede';
+}
+
+/**
+ * Com'è finita l'asta per una casella, letto dalla cronaca: null se la
+ * cronaca non lo dice (la finestra allora si chiude e basta).
+ * @returns {{ titolo: string, dettaglio: string, mia: boolean } | null}
+ */
+export function esitoAsta(p, casella, mio) {
+  const log = p && Array.isArray(p.log) ? p.log : [];
+  for (let k = log.length - 1; k >= 0 && k >= log.length - 12; k -= 1) {
+    const ev = log[k];
+    if (!ev || ev.tipo !== 'astaFine' || !ev.dati || ev.dati.casella !== casella) continue;
+    const nome = CASELLE[casella] ? CASELLE[casella].nome : 'la proprietà';
+    const chi = ev.dati.vincitoreId;
+    if (!chi) return { titolo: 'Nessuna offerta', dettaglio: `${nome} resta alla banca.`, mia: false };
+    if (chi === mio) return { titolo: `È tua per ${euro(ev.dati.importo)}`, dettaglio: `Ti sei aggiudicato ${nome}.`, mia: true };
+    return { titolo: `Aggiudicata a ${nomeDi(p, chi)}`, dettaglio: `${nome} va via per ${euro(ev.dati.importo)}.`, mia: false };
+  }
+  return null;
+}
 
 // --- Scambio ---------------------------------------------------------------
 
@@ -1776,9 +2008,13 @@ function voceGestione(ctx, c, modalita) {
   }
   // Costruire costa: il primo clic mostra il conto, il secondo conferma.
   const daConfermare = modalita === 'costruisci' && ctx.daConfermare === c.indice && !motivo;
+  const chiave = `gest-${modalita}-${c.indice}`;
+  const perde = modalita === 'vendi' || modalita === 'ipoteca';
+  const dueTocchi = perde ? inDueTocchi(ctx, chiave, () => ctx.invia({ tipo: azione, casella: c.indice })) : null;
   const btn = pulsante({
-    testo, dettaglio, motivo, chiave: `gest-${modalita}-${c.indice}`, classe: 'btn--piccolo',
-    onclick: () => {
+    testo, dettaglio, motivo, chiave, classe: 'btn--piccolo',
+    ...(dueTocchi && dueTocchi.testo ? { testo: 'Conferma', classe: 'btn--piccolo btn--armato' } : {}),
+    onclick: dueTocchi ? dueTocchi.onclick : () => {
       if (modalita !== 'costruisci') {
         ctx.invia({ tipo: azione, casella: c.indice });
         return;
@@ -1789,7 +2025,9 @@ function voceGestione(ctx, c, modalita) {
       if (conferma) conferma.focus();
     },
   });
-  btn._btn.setAttribute('aria-label', `${testo} ${c.nome}, ${dettaglio}`);
+  btn._btn.setAttribute('aria-label', dueTocchi && dueTocchi.testo
+    ? `Conferma: ${testo} ${c.nome}, ${dettaglio}`
+    : `${testo} ${c.nome}, ${dettaglio}`);
   if (daConfermare) {
     return el('li', { class: 'voce-gestione voce-gestione--conferma' },
       el('span', { class: 'voce-gestione__nome voce-gestione__nome--fermo' }, etichettaCasella(c.indice, p)),
@@ -1802,11 +2040,13 @@ function voceGestione(ctx, c, modalita) {
           if (torna) torna.focus();
         },
         conferma: () => {
-          ctx.daConfermare = null;
+          // Il conto resta aperto: se dopo questa casa se ne può costruire
+          // un'altra qui basta un clic, altrimenti si chiude da solo al nuovo
+          // stato. Un secondo clic prima della risposta del server non conta.
+          const versione = ctx.p ? ctx.p.versione : null;
+          if (ctx.costruitoAlla === versione) return;
+          ctx.costruitoAlla = versione;
           ctx.invia({ tipo: 'costruisci', casella: c.indice });
-          ridisegna(ctx);
-          const torna = ctx.dialog.querySelector(`[data-chiave="gest-costruisci-${c.indice}"]`);
-          if (torna) torna.focus();
         },
       }));
   }
@@ -2311,6 +2551,7 @@ TIPI.regole = {
           : 'Chi guida la stanza non le ha ancora scelte: queste sono le regole classiche.' }),
         el('dl', { class: 'riepilogo-regole' }, riepilogoRegole(p.regole).map((r) => el('div', { class: r.variante ? 'riepilogo-regole__voce riepilogo-regole__voce--variante' : 'riepilogo-regole__voce' },
           el('dt', { text: r.titolo }), el('dd', { text: r.etichetta })))),
+        comeSiGioca(),
       ];
     }
     return [
@@ -2363,6 +2604,36 @@ TIPI.regole = {
   focusIniziale: (ctx) => ctx.corpoEl.querySelector('input:checked') || ctx.piedeEl.querySelector('.btn'),
 };
 
+/** Il gioco in sette righe, per chi non ha mai giocato: sta nella finestra delle regole. */
+export const COME_SI_GIOCA = Object.freeze([
+  'Al tuo turno lanci i dadi e la pedina si muove. Con un doppio rilanci; al terzo doppio di fila vai in prigione.',
+  'Se ti fermi su una proprietà libera puoi comprarla. Se non la compri va all’asta tra gli altri giocatori.',
+  'Se ti fermi su una proprietà di un altro giocatore gli paghi l’affitto.',
+  'Con tutte le proprietà di un colore puoi costruire case e poi un albergo: l’affitto sale molto.',
+  'Se ti mancano i soldi puoi vendere case, ipotecare proprietà o proporre uno scambio. Se non bastano fai bancarotta ed esci.',
+  'Vince chi resta per ultimo.',
+  'Dopo il lancio il turno finisce da solo se non fai niente: aprire una finestra per decidere ti dà più tempo. Con la tastiera, Invio fa la mossa principale.',
+]);
+
+function comeSiGioca({ aperto = false } = {}) {
+  return el('details', { class: 'guida', open: aperto },
+    el('summary', { class: 'guida__titolo', text: 'Come si gioca, in breve' }),
+    el('ol', { class: 'guida__passi' }, COME_SI_GIOCA.map((t) => el('li', { text: t }))));
+}
+
+// --- Fuori dalla partita (bancarotta) ----------------------------------------
+
+TIPI.fuori = {
+  classe: 'dlg--stretto',
+  titolo: () => 'Sei in bancarotta',
+  valido: (ctx) => !!ctx.p && ctx.p.fase !== 'finePartita' && ctx.p.fase !== 'lobby',
+  corpo: () => [
+    el('p', { class: 'testo-guida', text: 'Per te la partita finisce qui: denaro e proprietà sono passati a chi dovevi i soldi, oppure alla banca.' }),
+    el('p', { class: 'testo-secondario', text: 'Puoi restare a guardare: quando la partita finisce vedi la classifica e potete fare la rivincita.' }),
+  ],
+  piede: (ctx) => [chiudiPulsante(ctx, 'Resto a guardare', { primario: true })],
+};
+
 // --- Carta pescata ---------------------------------------------------------
 
 TIPI.carta = {
@@ -2384,6 +2655,8 @@ TIPI.carta = {
 TIPI.finePartita = {
   classe: 'dlg--medio dlg--finale',
   titolo: () => 'Partita finita',
+  // Con la rivincita la stanza torna in sala d'attesa: la classifica si chiude da sola.
+  valido: (ctx) => !ctx.p || ctx.p.fase === 'finePartita',
   corpo(ctx) {
     const p = ctx.p;
     if (!p) return null;
@@ -2405,9 +2678,22 @@ TIPI.finePartita = {
       Number.isFinite(p.chiusuraAlle)
         ? contoAllaRovescia(p.chiusuraAlle, p.chiusuraDurataMs || 30000, 'La stanza si chiude tra')
         : null,
+      ctx.io ? el('p', { class: 'testo-secondario', text: 'Con «Rivincita» tornate tutti in sala d’attesa, con gli stessi nomi e colori: la stanza resta aperta e chi la guida avvia la nuova partita.' }) : null,
     ];
   },
-  piede: (ctx) => [chiudiPulsante(ctx, 'Chiudi', { primario: true })],
+  piede(ctx) {
+    // Chi era in partita può proporre la rivincita: basta uno e la stanza non si chiude.
+    if (!ctx.io) return [chiudiPulsante(ctx, 'Chiudi', { primario: true })];
+    return [
+      chiudiPulsante(ctx, 'Chiudi'),
+      pulsante({
+        testo: 'Rivincita',
+        chiave: 'fine-rivincita',
+        primario: true,
+        onclick: () => ctx.invia({ tipo: 'rivincita' }, { chiudi: true }),
+      }),
+    ];
+  },
 };
 
 // ===========================================================================
@@ -2432,8 +2718,17 @@ export function toast(testo, { livello = 'info', durata = DURATA_TOAST, silenzio
   const voce = el('div', { class: `toast toast--${livello}`, 'aria-hidden': silenzioso ? 'true' : null },
     el('span', { class: 'toast__testo', text: testo }));
   const chiudi = () => {
+    if (voce.dataset.uscita) return;
+    voce.dataset.uscita = '1';
+    // L'altezza scritta prima di toglierla: le notifiche vicine scorrono al
+    // suo posto invece di saltare.
+    voce.style.height = `${voce.offsetHeight}px`;
+    void voce.offsetHeight;
     voce.classList.add('toast--uscita');
-    setTimeout(() => voce.remove(), 220);
+    setTimeout(() => {
+      voce.remove();
+      toastInPrimoPiano(box);
+    }, 240);
   };
   if (silenzioso) {
     // Niente elementi focalizzabili dentro un nodo aria-hidden: si chiude con un clic.
@@ -2443,8 +2738,10 @@ export function toast(testo, { livello = 'info', durata = DURATA_TOAST, silenzio
       el('span', { 'aria-hidden': 'true', text: '×' })));
   }
   box.append(voce);
-  // Al massimo tre insieme: di più coprivano un terzo del tabellone.
-  while (box.children.length > 3) box.firstElementChild.remove();
+  // Al massimo tre insieme (due sui telefoni): di più coprivano un terzo del tabellone.
+  const massimo = media('(max-width: 40rem)') ? 2 : 3;
+  while (box.children.length > massimo) box.firstElementChild.remove();
+  toastInPrimoPiano(box);
   let timer = setTimeout(chiudi, durata);
   const pausa = () => clearTimeout(timer);
   const riprendi = () => { clearTimeout(timer); timer = setTimeout(chiudi, 1500); };

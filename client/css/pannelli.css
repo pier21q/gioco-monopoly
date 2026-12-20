@@ -55,7 +55,8 @@
   --pn-raggio-l: var(--raggio-l, 16px);
   --pn-tocco: var(--area-tocco, 44px);
   --pn-titoli: var(--font-titoli, system-ui, sans-serif);
-  --pn-condensato: "Avenir Next Condensed", "DIN Condensed", "Roboto Condensed", "Arial Narrow", var(--font-testo, system-ui), sans-serif;
+  /* Stretto dove c'è: Apple (Avenir Next Condensed), Windows (Bahnschrift), Android (sans-serif-condensed). */
+  --pn-condensato: "Avenir Next Condensed", "DIN Condensed", "Bahnschrift SemiCondensed", "Roboto Condensed", sans-serif-condensed, "Arial Narrow", var(--font-testo, system-ui), sans-serif;
   --pn-curva: var(--curva, cubic-bezier(0.2, 0.7, 0.2, 1));
   --pn-durata: var(--durata-media, 240ms);
 }
@@ -88,11 +89,15 @@
   line-height: 1.2;
   text-align: center;
   cursor: pointer;
-  transition: background-color var(--durata-breve, 120ms), border-color var(--durata-breve, 120ms), transform var(--durata-breve, 120ms);
+  transition: background-color var(--durata-breve, 120ms), border-color var(--durata-breve, 120ms), transform var(--durata-breve, 120ms), box-shadow var(--durata-breve, 120ms);
 }
 
-.btn:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: var(--pn-superficie-3);
+/* Gli effetti al passaggio valgono solo dove c'è un puntatore che passa: sul
+   telefono restavano "accesi" dopo il tocco, sommati a quello della pressione. */
+@media (hover: hover) {
+  .btn:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: var(--pn-superficie-3);
+  }
 }
 
 .btn:active:not([aria-disabled="true"]):not(:disabled) {
@@ -126,8 +131,10 @@
   color: var(--pn-su-primario);
 }
 
-.btn--primario:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: color-mix(in srgb, var(--pn-primario) 86%, var(--pn-testo));
+@media (hover: hover) {
+  .btn--primario:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: color-mix(in srgb, var(--pn-primario) 86%, var(--pn-testo));
+  }
 }
 
 .btn--pericolo {
@@ -136,22 +143,47 @@
   color: var(--pn-superficie);
 }
 
-.btn--pericolo:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: color-mix(in srgb, var(--pn-errore) 85%, var(--pn-testo));
+@media (hover: hover) {
+  .btn--pericolo:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: color-mix(in srgb, var(--pn-errore) 85%, var(--pn-testo));
+  }
 }
 
+/* Il pulsante "in sordina" (Chiudi, Nascondi, Annulla): solo testo, senza
+   bordo, fondo né sottolineatura. Il fondo arriva al passaggio (tema.css). */
 .btn--quieto {
   border-color: transparent;
   background: transparent;
-  color: var(--pn-testo);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--pn-tenue);
 }
 
 .btn--piccolo {
   min-height: 36px;
   padding: var(--spazio-1, 0.25rem) var(--spazio-3, 0.75rem);
   font-size: var(--testo-s, 0.875rem);
+}
+
+/* Con le dita servono 44 pixel anche per i pulsanti piccoli. */
+@media (pointer: coarse) {
+  .btn--piccolo,
+  .voce-gestione__nome,
+  .proposta__nascondi,
+  .pn--stretto .pn-cassetto__maniglia {
+    min-height: var(--pn-tocco);
+  }
+
+  .toast__chiudi {
+    width: var(--pn-tocco);
+    height: var(--pn-tocco);
+  }
+}
+
+/* In attesa del secondo tocco (vendere una casa, ipotecare). */
+.btn--armato {
+  border-color: var(--ottone, #ecbb4a);
+  background: color-mix(in srgb, var(--ottone, #ecbb4a) 22%, transparent);
+  color: var(--pn-testo);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ottone, #ecbb4a) 45%, transparent);
 }
 
 .btn--largo {
@@ -161,9 +193,8 @@
 /* Azione non permessa: resta focalizzabile e spiega il perché. */
 .btn[aria-disabled="true"],
 .btn:disabled {
-  background: var(--pn-superficie-2);
-  border-color: var(--pn-bordo);
-  border-style: dashed;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--pn-bordo) 70%, transparent);
   color: var(--pn-tenue);
   cursor: not-allowed;
 }
@@ -172,6 +203,10 @@
   position: relative;
   display: flex;
   min-width: 0;
+}
+
+.azione[hidden] {
+  display: none;
 }
 
 .azione > .btn {
@@ -304,14 +339,16 @@
   margin: 0;
   padding: var(--spazio-3, 0.75rem) var(--spazio-4, 1rem);
   border-radius: var(--pn-raggio-m);
-  border-left: 4px solid var(--pn-info);
+  /* La striscia colorata a sinistra resta solo per i giocatori (schede e
+     cronaca): qui il livello lo dicono fondo e bordo, tutto intorno. */
+  border: 1px solid color-mix(in srgb, var(--pn-info) 45%, transparent);
   background: var(--pn-info-tenue);
   color: var(--pn-testo);
   line-height: 1.45;
 }
 
-.riquadro--avviso { border-left-color: var(--pn-avviso); background: var(--pn-avviso-tenue); }
-.riquadro--pericolo { border-left-color: var(--pn-errore); background: var(--pn-errore-tenue); }
+.riquadro--avviso { border-color: color-mix(in srgb, var(--pn-avviso) 55%, transparent); background: var(--pn-avviso-tenue); }
+.riquadro--pericolo { border-color: color-mix(in srgb, var(--pn-errore) 55%, transparent); background: var(--pn-errore-tenue); }
 
 .riquadro p { margin: 0; }
 .riquadro p + p { margin-top: var(--spazio-1, 0.25rem); }
@@ -591,7 +628,7 @@
   gap: var(--spazio-2, 0.5rem);
   padding: var(--spazio-2, 0.5rem) var(--spazio-3, 0.75rem);
   border-radius: var(--pn-raggio-m);
-  border-left: 4px solid var(--pn-bordo-forte);
+  border: 1px solid var(--pn-bordo);
   background: var(--pn-superficie-2);
   font-size: var(--testo-s, 0.875rem);
 }
@@ -601,9 +638,10 @@
   font-weight: 600;
 }
 
-.pn-avviso--info { border-left-color: var(--pn-info); background: var(--pn-info-tenue); }
-.pn-avviso--avviso { border-left-color: var(--pn-avviso); background: var(--pn-avviso-tenue); }
-.pn-avviso--pericolo { border-left-color: var(--pn-errore); background: var(--pn-errore-tenue); }
+/* Qualcosa che aspetta te (asta, scambio, lanci): ottone, come la proposta di scambio. */
+.pn-avviso--info { border-color: color-mix(in srgb, var(--ottone, #ecbb4a) 55%, transparent); background: color-mix(in srgb, var(--ottone, #ecbb4a) 12%, var(--pn-superficie)); }
+.pn-avviso--avviso { border-color: color-mix(in srgb, var(--pn-avviso) 55%, transparent); background: var(--pn-avviso-tenue); }
+.pn-avviso--pericolo { border-color: color-mix(in srgb, var(--pn-errore) 55%, transparent); background: var(--pn-errore-tenue); }
 
 .pn-cassetto__maniglia {
   display: none;
@@ -618,15 +656,47 @@
   display: none;
 }
 
+/* Righe che si riempiono da sole: con un numero dispari di pulsanti l'ultimo
+   prende tutta la riga invece di lasciare un buco. */
 .pn-azioni__gruppo {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--spazio-2, 0.5rem);
 }
 
-.pn-azioni__gruppo + .pn-azioni__gruppo {
+.pn-azioni__gruppo[hidden] {
+  display: none;
+}
+
+.pn-azioni__gruppo > .azione {
+  flex: 1 1 calc(50% - var(--spazio-2, 0.5rem));
+}
+
+.pn-azioni__gruppo:not([hidden]) ~ .pn-azioni__gruppo:not([hidden]) {
   padding-top: var(--spazio-3, 0.75rem);
   border-top: 1px solid var(--pn-bordo);
+}
+
+/* «Abbandona la partita»: sempre lì, ma in piccolo e senza rosso. */
+.pn-azioni .azione--abbandona {
+  flex: 0 1 auto;
+  margin-inline: auto;
+}
+
+.pn-azioni .azione--abbandona .btn {
+  min-height: 36px;
+  font-size: var(--testo-xs, 0.75rem);
+  font-weight: 500;
+}
+
+.pn-azioni__attesa {
+  color: var(--pn-tenue);
+  font-size: var(--testo-s, 0.875rem);
+  line-height: 1.45;
+}
+
+.pn-azioni__attesa[hidden] {
+  display: none;
 }
 
 .pn-azioni .btn {
@@ -642,7 +712,7 @@
 
 /* L'azione principale occupa tutta la riga ed è la più grande. */
 .pn-azioni .azione--principale {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   order: -1;
 }
 
@@ -722,6 +792,11 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--spazio-3, 0.75rem);
+}
+
+.pn-pedina--lunga {
+  font-size: 0.8rem;
+  letter-spacing: -0.02em;
 }
 
 .pn-pedina {
@@ -867,7 +942,8 @@
 .pn-cronaca {
   display: grid;
   align-content: start;
-  max-height: 18rem;
+  /* Subito sotto il turno: bassa, le ultime cinque o sei righe, e si scorre. */
+  max-height: 11rem;
   margin: 0;
   padding: var(--spazio-2, 0.5rem) 0;
   overflow-y: auto;
@@ -942,14 +1018,35 @@
   animation: dlg-entra var(--pn-durata) var(--pn-curva);
 }
 
+/* Niente sfocatura dietro: costava a ogni fotogramma su tutto il tabellone
+   (che è in 3D) e a 2 pixel non si notava. Il velo è solo un po' più scuro. */
 .dlg::backdrop {
-  background: rgb(18 22 20 / 0.55);
-  backdrop-filter: blur(2px);
+  background: rgb(10 16 14 / 0.62);
+  animation: velo-entra var(--pn-durata) ease-out;
+}
+
+@keyframes velo-entra {
+  from { opacity: 0; }
 }
 
 @keyframes dlg-entra {
   from { opacity: 0; transform: translateY(10px) scale(0.98); }
   to { opacity: 1; transform: none; }
+}
+
+/* Uscita: più svelta dell'entrata, stessa direzione al contrario
+   (dialoghi.js aspetta DURATA_USCITA prima di chiudere davvero). */
+.dlg.dlg--uscita {
+  animation: dlg-esce 150ms ease-in forwards;
+}
+
+.dlg.dlg--uscita::backdrop {
+  opacity: 0;
+  transition: opacity 150ms ease-in;
+}
+
+@keyframes dlg-esce {
+  to { opacity: 0; transform: translateY(8px) scale(0.98); }
 }
 
 .dlg__quadro {
@@ -1128,7 +1225,7 @@
 }
 
 .contratto__gruppo {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.03em;
   opacity: 0.92;
@@ -1264,6 +1361,7 @@
 }
 
 .asta-offerta {
+  container-type: inline-size;
   display: grid;
   justify-items: center;
   gap: 0.2rem;
@@ -1282,12 +1380,71 @@
   font-size: var(--testo-s, 0.875rem);
 }
 
+/* La cifra si adatta alla larghezza del riquadro: a 2,5rem fissi «1.340 €»
+   usciva dai bordi ed era tagliata. */
 .asta-offerta__importo {
+  max-width: 100%;
   font-family: var(--pn-titoli);
-  font-size: var(--testo-xxl, 2.5rem);
+  font-size: clamp(1.5rem, 20cqi, 2.5rem);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.05;
+  white-space: nowrap;
+}
+
+/* Rilanci rapidi: grandi quanto un dito, tre in riga. */
+.asta-rapidi__pulsanti .btn--rilancio {
+  flex-direction: column;
+  gap: 0;
+  min-height: 3rem;
+  font-family: var(--pn-titoli);
+  font-size: var(--testo-m, 1rem);
+}
+
+/* «Passa» esce dall'asta: ha il suo bordo e dice cosa fa. Accanto, «Nascondi»
+   è solo testo. */
+.dlg__piede .btn--passa {
+  flex-direction: column;
+  gap: 0;
+  min-width: 8.5rem;
+}
+
+.dlg--asta .dlg__piede {
+  justify-content: space-between;
+}
+
+/* Com'è finita, per un attimo prima che la finestra si chiuda. */
+.asta-esito {
+  display: grid;
+  justify-items: center;
+  gap: var(--spazio-1, 0.25rem);
+  padding: var(--spazio-5, 1.5rem) var(--spazio-4, 1rem);
+  border-radius: var(--pn-raggio-l);
+  background: var(--pn-superficie-2);
+  text-align: center;
+  animation: esito-entra 260ms var(--pn-curva);
+}
+
+.asta-esito--mia {
+  background: var(--pn-primario-tenue);
+}
+
+.asta-esito__titolo {
+  margin: 0;
+  font-family: var(--pn-titoli);
+  font-size: var(--testo-xl, 1.75rem);
+  font-weight: 800;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.asta-esito__dettaglio {
+  margin: 0;
+  color: var(--pn-tenue);
+}
+
+@keyframes esito-entra {
+  from { opacity: 0; transform: scale(0.96); }
 }
 
 .dlg--rilancio .asta-offerta__importo {
@@ -1308,14 +1465,16 @@
   display: grid;
   gap: var(--spazio-2, 0.5rem);
   padding: var(--spazio-2, 0.5rem) var(--spazio-3, 0.75rem) var(--spazio-3, 0.75rem);
-  border: 1px solid var(--pn-bordo);
-  border-left: 4px solid var(--pn-info);
+  border: 1px solid color-mix(in srgb, var(--ottone, #ecbb4a) 55%, transparent);
   border-radius: var(--pn-raggio-m);
-  background: var(--pn-info-tenue);
+  /* Ottone, come le cose che aspettano una risposta: l'azzurro di prima non
+     era in nessun altro punto del tavolo. */
+  background: color-mix(in srgb, var(--ottone, #ecbb4a) 12%, var(--pn-superficie));
 }
 
 .proposta--mia {
-  border-left-color: var(--pn-primario);
+  border-color: var(--pn-bordo);
+  background: var(--pn-superficie-2);
 }
 
 .proposta__testa {
@@ -1450,7 +1609,17 @@
   border-radius: inherit;
   background: var(--pn-primario);
   transform-origin: left center;
-  transition: transform 250ms linear;
+}
+
+/* Una sola animazione lunga quanto il tempo che resta (durata e punto di
+   partenza li scrive dialoghi.contoAllaRovescia). */
+.tempo__riempimento--scorre {
+  animation: tempo-scorre linear forwards;
+}
+
+@keyframes tempo-scorre {
+  from { transform: scaleX(var(--da, 1)); }
+  to { transform: scaleX(0); }
 }
 
 .tempo__numero {
@@ -2110,9 +2279,14 @@
 
 .classifica--ordine .classifica__voce {
   display: grid;
-  grid-template-columns: 3.2rem auto 1fr auto auto;
+  /* Il posto occupa spazio solo quando c'è (prima dei lanci è vuoto). */
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 0.5rem;
+}
+
+.classifica__posto:not(:empty) {
+  min-width: 2.4rem;
 }
 
 .classifica--ordine .classifica__nome {
@@ -2139,7 +2313,7 @@
 
 @media (max-width: 420px) {
   .classifica--ordine .classifica__voce {
-    grid-template-columns: 3rem auto 1fr auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
   }
   .classifica--ordine .distintivo {
     grid-column: 3 / -1;
@@ -2330,12 +2504,32 @@
   }
 
   .pn--stretto .pn-turno:not(.pn-turno--aperto) .pn-avvisi .pn-avviso--neutro,
-  .pn--stretto .pn-turno:not(.pn-turno--aperto) .pn-turno__guida {
+  .pn--stretto .pn-turno:not(.pn-turno--aperto) .pn-azioni__attesa {
     display: none;
   }
 
-  .pn--stretto .pn-azioni__gruppo {
-    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  /* Chiuso, la frase che dice cosa fare resta: su una riga sola. */
+  .pn--stretto .pn-turno:not(.pn-turno--aperto) .pn-turno__guida {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pn--stretto .pn-cronaca {
+    max-height: 55dvh;
+  }
+
+  /* Aprendo il cassetto le azioni salgono al loro posto invece di comparire di scatto. */
+  .pn--stretto .pn-turno--aperto .pn-azioni .azione:not(.azione--principale),
+  .pn--stretto .pn-turno--aperto .pn-azioni__attesa {
+    animation: cassetto-apre 200ms var(--pn-curva) backwards;
+  }
+
+  .pn--stretto .pn-turno--aperto .pn-azioni__gruppo:nth-of-type(2) .azione { animation-delay: 30ms; }
+  .pn--stretto .pn-turno--aperto .pn-azioni__gruppo:nth-of-type(n + 3) .azione { animation-delay: 60ms; }
+
+  @keyframes cassetto-apre {
+    from { opacity: 0; transform: translateY(10px); }
   }
 }
 
@@ -2386,9 +2580,28 @@
     gap: 0;
   }
 
+  /* Il foglio sale da sotto lo schermo per intero (prima partiva già a un
+     terzo e sembrava uno scatto) e ci torna quando si chiude. */
+  .dlg[open] {
+    animation: dlg-entra 320ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
   @keyframes dlg-entra {
-    from { transform: translateY(30%); }
+    from { transform: translateY(100%); }
     to { transform: none; }
+  }
+
+  .dlg.dlg--uscita {
+    animation: dlg-esce 150ms ease-in forwards;
+  }
+
+  @keyframes dlg-esce {
+    to { transform: translateY(100%); }
+  }
+
+  /* «Passa» largo, «Nascondi» e «Chiudi» in sordina restano stretti. */
+  .dlg__piede > .btn--quieto {
+    flex: 0 0 auto;
   }
 }
 
@@ -2397,10 +2610,11 @@
 /* ------------------------------------------------------------------------ */
 
 @media (prefers-reduced-motion: reduce) {
-  .dlg[open],
   .pn-dadi--nuovo .pn-dado,
   .dlg--rilancio .asta-offerta__importo,
-  .pn-evento:last-child {
+  .asta-esito,
+  .pn--stretto .pn-turno--aperto .pn-azioni .azione,
+  .pn--stretto .pn-turno--aperto .pn-azioni__attesa {
     animation: none;
   }
 
@@ -2408,9 +2622,34 @@
     scroll-behavior: auto;
   }
 
+  /* Senza movimento non vuol dire senza riscontro: finestre, notifiche ed
+     evento nuovo sfumano (solo opacità e colore, niente spostamenti), e i
+     pulsanti cambiano colore in un attimo invece che di scatto. base.css
+     azzera tutte le durate: qui tornano per queste sole cose. */
+  .dlg[open],
+  .dlg[open]::backdrop,
+  #toast .toast {
+    animation: sfuma-entra 140ms ease-out !important;
+  }
+
+  .pn-evento:last-child {
+    animation-duration: 600ms !important;
+  }
+
+  .btn,
+  .suggerimento {
+    transition-property: background-color, border-color, color, opacity, visibility !important;
+    transition-duration: 120ms !important;
+  }
+
   .suggerimento,
-  .btn {
-    transition: none;
+  .azione--bloccata:hover .suggerimento,
+  .azione--bloccata:has(.btn:focus-visible) .suggerimento {
+    transform: translate(-50%, 0);
+  }
+
+  @keyframes sfuma-entra {
+    from { opacity: 0; }
   }
 }
 
@@ -2587,7 +2826,7 @@
   flex-wrap: wrap;
   gap: 0 0.35rem;
   padding-top: 0;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--pn-tenue);
 }
@@ -2628,12 +2867,14 @@
   box-shadow: inset 0 0 0 1px rgb(20 35 30 / 0.55), 0 2px 0 #9c9273, 0 4px 8px rgb(0 0 0 / 0.3);
   transition: transform 140ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 140ms;
 }
-.pn-prop:hover {
-  background:
-    linear-gradient(var(--colore), var(--colore)) top / 100% 0.45rem no-repeat,
-    linear-gradient(#fffdf2, #f6eed8);
-  transform: translateY(-3px) rotate(-1.5deg);
-  box-shadow: inset 0 0 0 1px rgb(20 35 30 / 0.55), 0 4px 0 #9c9273, 0 9px 14px rgb(0 0 0 / 0.36);
+@media (hover: hover) {
+  .pn-prop:hover {
+    background:
+      linear-gradient(var(--colore), var(--colore)) top / 100% 0.45rem no-repeat,
+      linear-gradient(#fffdf2, #f6eed8);
+    transform: translateY(-3px) rotate(-1.5deg);
+    box-shadow: inset 0 0 0 1px rgb(20 35 30 / 0.55), 0 4px 0 #9c9273, 0 9px 14px rgb(0 0 0 / 0.36);
+  }
 }
 .pn-prop:active { transform: translateY(1px); }
 .pn-prop:focus-visible {
@@ -2654,7 +2895,7 @@
 .pn-prop__ipoteca {
   color: #a01c14;
   font-family: var(--font-testo, system-ui), sans-serif;
-  font-size: 0.66rem;
+  font-size: 0.75rem;
 }
 
 /* Contratto appena arrivato (consegna iniziale o acquisto). */
@@ -2670,4 +2911,91 @@
   .pn-prop,
   .pn-prop--nuova { animation: none; transition: none; }
   .pn-prop:hover { transform: none; }
+}
+
+/* ------------------------------------------------------------------------ */
+/* 12. Come si gioca (finestra delle regole)                                 */
+/* ------------------------------------------------------------------------ */
+
+.guida {
+  border: 1px solid var(--pn-bordo);
+  border-radius: var(--pn-raggio-m);
+  background: var(--pn-superficie-2);
+}
+
+.guida__titolo {
+  min-height: var(--pn-tocco);
+  padding: 0.7rem var(--spazio-4, 1rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.guida__titolo:focus-visible {
+  outline: 3px solid var(--pn-focus);
+  outline-offset: 2px;
+  border-radius: var(--pn-raggio-m);
+}
+
+.guida__passi {
+  display: grid;
+  gap: var(--spazio-2, 0.5rem);
+  margin: 0;
+  padding: 0 var(--spazio-4, 1rem) var(--spazio-4, 1rem) calc(var(--spazio-4, 1rem) + 1.4rem);
+  line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 13. Notifiche: sopra le finestre, uscita senza salti                      */
+/* ------------------------------------------------------------------------ */
+
+/* Con una finestra aperta #toast diventa un popover (dialoghi.ospitaToast):
+   qui si tolgono gli stili che il browser dà ai popover. Posizione e
+   larghezza restano quelle di base.css e tema.css. */
+#toast[popover] {
+  right: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  overflow: visible;
+}
+
+/* Sopra una finestra stanno in cima allo schermo, al centro: più in basso
+   coprivano il titolo della finestra e il pulsante per chiuderla. */
+/* (Il selettore lungo serve a vincere su quello di tema.css per la partita.) */
+#dialoghi dialog.dlg[open] #toast[popover] {
+  top: max(var(--spazio-2, 0.5rem), env(safe-area-inset-top));
+  left: 50%;
+  width: min(30rem, calc(100vw - 2 * var(--spazio-4, 1rem)));
+}
+
+#toast .toast {
+  box-sizing: border-box;
+  flex: none;
+}
+
+/* Si chiude su se stessa: quelle sotto salgono piano al suo posto. */
+#toast .toast--uscita {
+  height: 0 !important;
+  margin-top: calc(-1 * var(--spazio-2, 0.5rem));
+  padding-block: 0;
+  border-block-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: none;
+  transition: height 220ms var(--pn-curva), margin 220ms var(--pn-curva), padding 220ms var(--pn-curva), opacity 140ms linear;
+}
+
+/* Telefoni: più basse e strette, per coprire meno tabellone. */
+@media (max-width: 40rem) {
+  #toast .toast {
+    padding: var(--spazio-2, 0.5rem) var(--spazio-2, 0.5rem) var(--spazio-2, 0.5rem) var(--spazio-3, 0.75rem);
+    font-size: var(--testo-s, 0.875rem);
+  }
+
+  .toast__testo {
+    line-height: 1.3;
+  }
 }

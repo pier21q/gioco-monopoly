@@ -79,7 +79,7 @@
      numeri (dove c'è), Avenir Next per il testo. */
   --font-testo: "Avenir Next", Avenir, "Segoe UI", Roboto, "Helvetica Neue",
     "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-titoli: Futura, "Century Gothic", "Trebuchet MS", "Avenir Next",
+  --font-titoli: Futura, "Century Gothic", Bahnschrift, "Trebuchet MS", "Avenir Next",
     system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", monospace;
@@ -391,7 +391,14 @@ a {
   box-shadow: 0 0 0 1px var(--colore-errore);
 }
 
+/* Un campo largo quanto quello che ci si scrive: il nome ha al massimo 16
+   caratteri, il codice 6. Sul telefono riempiono comunque la scheda. */
+.campo__input--nome {
+  max-width: 20rem;
+}
+
 .campo__input--codice {
+  max-width: 12rem;
   font-family: var(--font-mono);
   font-size: var(--testo-l);
   letter-spacing: 0.25em;
@@ -453,9 +460,10 @@ a {
   min-height: var(--altezza-barra);
   padding: var(--spazio-2) var(--spazio-4);
   padding-top: max(var(--spazio-2), env(safe-area-inset-top));
-  background: color-mix(in srgb, var(--colore-superficie) 88%, transparent);
+  /* Quasi opaca e senza sfocatura dello sfondo: sfocare quello che scorre
+     sotto la barra costava a ogni fotogramma e non si notava. */
+  background: color-mix(in srgb, var(--colore-superficie) 96%, transparent);
   border-bottom: 1px solid var(--colore-bordo);
-  backdrop-filter: blur(8px);
 }
 
 .barra__marchio {
@@ -495,6 +503,27 @@ a {
 
 .barra__azioni:empty {
   display: none;
+}
+
+/* Telefono, dentro una stanza o in partita: del marchio resta solo il logo,
+   così stanza, turno, connessione e pulsanti stanno su una riga invece di due.
+   La scritta resta per gli screen reader (in partita il marchio fa da titolo
+   della pagina). app.js toglie `hidden` da #barra-stanza quando si è in una
+   stanza e mette la vista in #app[data-vista]. */
+@media (max-width: 40rem) {
+  .barra {
+    gap: var(--spazio-2) var(--spazio-3);
+  }
+
+  .barra:has(#barra-stanza:not([hidden])) .barra__marchio span,
+  .barra:has(~ #app:not([data-vista="lobby"])) .barra__marchio span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 #app {
@@ -549,8 +578,21 @@ a {
 /* ------------------------------------------------------------------------ */
 
 #lobby {
-  max-width: 60rem;
+  max-width: 46rem;
   margin-inline: auto;
+}
+
+/* Quando la lobby cambia vista (dall'ingresso alla sala d'attesa) il contenuto
+   nuovo entra con una dissolvenza breve: solo opacità e transform. lobby.js
+   mette la classe dal secondo disegno in poi, così la prima schermata compare
+   subito. */
+.lobby--entra > * {
+  animation: lobby-entra 200ms var(--curva) backwards;
+}
+
+@keyframes lobby-entra {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
 }
 
 .lobby__caricamento {
@@ -559,31 +601,48 @@ a {
   color: var(--colore-testo-tenue);
 }
 
+/* Intestazione bassa: il nome e l'azione principale devono stare nella prima
+   schermata, sul telefono (375×812) come sul computer (1440×900). */
 .lobby__intestazione {
   text-align: center;
-  padding: var(--spazio-5) 0 var(--spazio-6);
+  padding: var(--spazio-2) 0 var(--spazio-4);
 }
 
 .lobby__titolo {
-  font-size: var(--testo-xxl);
+  font-size: clamp(2rem, 1.5rem + 2vw, 3rem);
   font-weight: 800;
   letter-spacing: -0.02em;
 }
 
 .lobby__sottotitolo {
   margin-top: var(--spazio-2);
-  font-size: var(--testo-l);
+  font-size: var(--testo-m);
   color: var(--colore-testo-tenue);
 }
 
 .lobby__form {
   display: grid;
-  gap: var(--spazio-5);
+  gap: var(--spazio-4);
 }
 
 .lobby__colonne {
   display: grid;
-  gap: var(--spazio-5);
+  gap: var(--spazio-4);
+}
+
+@media (min-width: 40rem) {
+  .lobby__intestazione {
+    padding: var(--spazio-4) 0 var(--spazio-5);
+  }
+
+  .lobby__sottotitolo {
+    font-size: var(--testo-l);
+  }
+
+  .lobby__form,
+  .lobby__colonne {
+    gap: var(--spazio-5);
+  }
 }
 
 @media (min-width: 48rem) {
@@ -598,12 +657,52 @@ a {
   align-content: start;
 }
 
-.lobby__riquadro h2 {
+/* Sul telefono le schede della lobby hanno meno margine interno. */
+@media (max-width: 40rem) {
+  .lobby__riquadro.scheda {
+    padding: var(--spazio-4);
+  }
+}
+
+/* La scheda in cima (nome + azione principale): stretta quanto il campo del
+   nome, al centro. */
+.lobby__riquadro--principale {
+  width: 100%;
+  max-width: 23rem;
+  justify-self: center;
+}
+
+.lobby__riquadro h2,
+.lobby__riquadro legend {
+  font-family: var(--font-titoli);
   font-size: var(--testo-l);
+  font-weight: 700;
+  line-height: var(--interlinea-stretta);
+}
+
+.lobby__riquadro legend .campo__aiuto {
+  font-family: var(--font-testo);
+  font-weight: 400;
 }
 
 .lobby__riquadro p {
   color: var(--colore-testo-tenue);
+}
+
+/* "Hai un altro codice?": chi entra da un link d'invito il codice ce l'ha già,
+   il campo resta ripiegato sotto il pulsante. */
+.lobby__altro-codice summary {
+  width: fit-content;
+  padding-block: var(--spazio-2);
+  font-size: var(--testo-s);
+  color: var(--colore-testo-tenue);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.lobby__altro-codice[open] summary {
+  margin-bottom: var(--spazio-2);
 }
 
 .lobby__errore:empty {
@@ -675,7 +774,31 @@ a {
 /* Sala d'attesa. */
 .sala {
   display: grid;
-  gap: var(--spazio-5);
+  gap: var(--spazio-4);
+}
+
+@media (min-width: 40rem) {
+  .sala {
+    gap: var(--spazio-5);
+  }
+}
+
+/* In cima c'è lo stato in chiaro ("Ci siamo tutti: aspettiamo Pier"): è la
+   riga grande; "Sala d'attesa" resta il titolo, ma piccolo sopra. */
+.lobby__intestazione--sala .lobby__titolo {
+  font-size: var(--testo-s);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--colore-testo-tenue);
+}
+
+.sala__stato {
+  margin-top: var(--spazio-2);
+  font-family: var(--font-titoli);
+  font-size: var(--testo-xl);
+  font-weight: 700;
+  line-height: var(--interlinea-stretta);
+  text-wrap: balance;
 }
 
 .sala__codice {
@@ -711,6 +834,89 @@ a {
   font-size: var(--testo-s);
 }
 
+/* Chi non guida la stanza, o chi la guida quando è piena, non deve invitare
+   nessuno: codice e link stanno su una riga («Stanza K7PQ2M», «Copia link»,
+   «Condividi…») e lasciano il posto allo stato e ai giocatori. */
+.sala__codice--compatta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spazio-2) var(--spazio-3);
+  padding: var(--spazio-2) var(--spazio-3);
+  text-align: left;
+}
+
+.sala__codice--compatta .campo__etichetta {
+  font-size: var(--testo-s);
+  font-weight: 600;
+  color: var(--colore-testo-tenue);
+}
+
+.sala__codice--compatta .sala__codice-valore {
+  font-size: var(--testo-l);
+  letter-spacing: 0.12em;
+  padding: var(--spazio-1) var(--spazio-2) var(--spazio-1) calc(var(--spazio-2) + 0.12em);
+  border-radius: var(--raggio-s);
+  box-shadow: none;
+}
+
+.sala__codice--compatta .sala__link {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: none;
+  margin-left: auto;
+}
+
+.sala__codice--compatta .sala__link .pulsante {
+  padding-inline: var(--spazio-3);
+}
+
+/* Il campo del link non si vede, ma resta nella pagina: serve alla copia di
+   riserva (lobby.js gli toglie il Tab). */
+.sala__codice--compatta .sala__link .campo__input {
+  position: absolute;
+  width: 1px;
+  min-height: 0;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.sala__codice--compatta .sala__nota {
+  flex-basis: 100%;
+}
+
+/* Sul telefono la parola "Stanza" lascia il posto ai pulsanti: il codice si
+   riconosce da solo (per gli screen reader la scritta resta). Misure un po'
+   più strette perché codice e due pulsanti stiano su una riga a 375 px; se il
+   carattere del telefono è più largo vanno a capo senza uscire dalla scheda. */
+@media (max-width: 30rem) {
+  .sala__codice--compatta {
+    gap: var(--spazio-2);
+    padding: var(--spazio-2);
+  }
+
+  .sala__codice--compatta .sala__codice-valore {
+    font-size: 1.125rem;
+  }
+
+  .sala__codice--compatta .sala__link .pulsante {
+    font-size: var(--testo-s);
+  }
+
+  .sala__codice--compatta .campo__etichetta {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
 .sala__giocatori {
   display: grid;
   gap: var(--spazio-2);
@@ -734,6 +940,24 @@ a {
 
 .sala__giocatore--disconnesso {
   opacity: 0.6;
+}
+
+/* Chi entra in sala non compare di scatto: la sua riga scivola dentro (solo
+   opacità e transform; lobby.js mette la classe soltanto alla riga nuova). */
+.sala__giocatore--nuovo {
+  animation: sala-entra var(--durata-media) var(--curva) backwards;
+}
+
+@keyframes sala-entra {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby--entra > *,
+  .sala__giocatore--nuovo {
+    animation: none;
+  }
 }
 
 .sala__nome {
@@ -822,26 +1046,12 @@ a {
   width: 100%;
   padding: var(--spazio-3) var(--spazio-4);
   border-radius: var(--raggio-m);
-  border-left: 5px solid var(--colore-info);
   background: var(--colore-superficie);
   color: var(--colore-testo);
   box-shadow: var(--ombra-3);
+  /* Colori di livello, entrata (`toast-entra`) e uscita stanno in tema.css e
+     pannelli.css: qui erano definiti una seconda volta, al contrario. */
   animation: toast-entra var(--durata-media) var(--curva);
-}
-
-.toast--successo { border-left-color: var(--colore-successo); }
-.toast--avviso   { border-left-color: var(--colore-avviso); }
-.toast--errore   { border-left-color: var(--colore-errore); }
-
-.toast--uscita {
-  opacity: 0;
-  transform: translateY(8px);
-  transition: opacity var(--durata-media), transform var(--durata-media);
-}
-
-@keyframes toast-entra {
-  from { opacity: 0; transform: translateY(12px); }
-  to   { opacity: 1; transform: translateY(0); }
 }
 
 .indicatore-connessione {
@@ -888,8 +1098,16 @@ a {
   50%      { opacity: 0.3; }
 }
 
-/* Su schermi molto stretti l'indicatore mostra solo il pallino quando è tutto ok. */
-@media (max-width: 30rem) {
+/* Sul telefono, quando è tutto a posto, resta solo il pallino verde: dentro la
+   pillola sembrava un interruttore. La pillola con il testo torna quando c'è
+   un problema (connessione in corso, persa, chiusa). */
+@media (max-width: 40rem) {
+  .indicatore-connessione[data-stato="connesso"] {
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+
   .indicatore-connessione[data-stato="connesso"] .indicatore-connessione__testo {
     position: absolute;
     width: 1px;

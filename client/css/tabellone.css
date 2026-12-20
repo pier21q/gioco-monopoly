@@ -43,7 +43,10 @@
   --tab-imprevisti-fondo: #ffe6cc;
   --tab-evidenza: #ffc93c;
 
-  --tab-font-nome: "Avenir Next Condensed", "Futura Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  /* Caratteri stretti di sistema, senza scaricarne: Avenir e Futura su Apple,
+     Roboto Condensed (sans-serif-condensed) su Android, Bahnschrift su Windows
+     (che si stringe con font-stretch: condensed, vedi .casella__faccia). */
+  --tab-font-nome: "Avenir Next Condensed", "Futura Condensed", "Roboto Condensed", sans-serif-condensed, Bahnschrift, "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
   --tab-font-titolo: Futura, "Century Gothic", "Trebuchet MS", "Avenir Next", system-ui, sans-serif;
 
   --u: 40px;
@@ -56,6 +59,8 @@
   --su: calc(var(--lato) * -0.035);
   --camera-durata: 900ms;
   --camera-curva: cubic-bezier(0.3, 0.7, 0.2, 1);
+  /* "Animazioni veloci": tabellone.js lo porta a 0,5 e accorcia insieme dadi e importi. */
+  --veloce: 1;
 
   position: relative;
   width: 100%;
@@ -186,10 +191,24 @@
   background: var(--tab-carta);
   box-shadow: inset 0 0 0 calc(var(--u) * 0.012) var(--tab-linea);
   overflow: hidden;
+  /* Per i caratteri che hanno la larghezza come variante (Bahnschrift su Windows). */
+  font-stretch: condensed;
   transition: background-color 120ms;
 }
 .angolo .casella__faccia {
   width: calc(var(--u) * 1.6);
+}
+
+/* Vista dall'alto: chi guarda sta a sud, e il lato nord era capovolto. Le sue
+   caselle si girano dritte verso chi guarda; la fascia colore resta verso il
+   centro (colonna rovesciata) e la linguetta del proprietario sul bordo
+   esterno, così case e pedine restano dove sono. I lati sinistro e destro
+   restano a 90 gradi, da leggere piegando la testa. */
+.tab[data-vista="alto"] .lato-nord { --verso: 0deg; }
+.tab[data-vista="alto"] .lato-nord .casella__faccia { flex-direction: column-reverse; }
+.tab[data-vista="alto"] .lato-nord .casella__banda {
+  border-bottom: 0;
+  border-top: calc(var(--u) * 0.035) solid var(--tab-inchiostro);
 }
 
 @media (hover: hover) {
@@ -226,22 +245,27 @@
   text-align: center;
 }
 
+/* I nomi vanno a capo solo fra le parole, senza sillabazione automatica (che
+   dava "GIU-LIO" e "AC-QUA"). Se la parola più larga non sta su una riga
+   (--lettere, da tabellone.js, in lettere medie: a corpo pieno ce ne stanno 9)
+   il corpo si stringe in proporzione: 1.485 = 0.165 × 9. Solo con un carattere di ripiego
+   molto largo una parola può ancora spezzarsi, invece di uscire dalla casella. */
 .casella__nome {
   order: 0;
   max-width: 100%;
-  font-size: calc(var(--u) * 0.165);
+  font-size: min(calc(var(--u) * 0.165), calc(var(--u) * 1.485 / var(--lettere, 9)));
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: 0.01em;
   text-transform: uppercase;
-  overflow-wrap: anywhere;
-  -webkit-hyphens: auto;
-  hyphens: auto;
+  overflow-wrap: break-word;
+  -webkit-hyphens: manual;
+  hyphens: manual;
 }
 .nome-breve { display: none; }
 .tab--piccolo .nome-lungo { display: none; }
 .tab--piccolo .nome-breve { display: inline; }
-.tab--piccolo .casella__nome { font-size: calc(var(--u) * 0.2); }
+.tab--piccolo .casella__nome { font-size: min(calc(var(--u) * 0.2), calc(var(--u) * 1.485 / var(--lettere-breve, 7))); }
 .tab--piccolo .casella__prezzo { display: none; }
 
 .casella__icona {
@@ -274,6 +298,7 @@
 
 .glifo {
   font-family: var(--tab-font-titolo);
+  font-stretch: normal;
   font-weight: 800;
   font-size: calc(var(--u) * 0.62);
   line-height: 0.9;
@@ -282,6 +307,9 @@
 .glifo--imprevisti { color: var(--tab-imprevisti); }
 .casella--probabilita .casella__faccia { background: linear-gradient(var(--tab-probabilita-fondo), var(--tab-carta) 70%); }
 .casella--imprevisti .casella__faccia { background: linear-gradient(var(--tab-imprevisti-fondo), var(--tab-carta) 70%); }
+/* Dall'alto, sul lato nord girato, la sfumatura parte sempre dal lato del centro. */
+.tab[data-vista="alto"] .lato-nord.casella--probabilita .casella__faccia { background: linear-gradient(to top, var(--tab-probabilita-fondo), var(--tab-carta) 70%); }
+.tab[data-vista="alto"] .lato-nord.casella--imprevisti .casella__faccia { background: linear-gradient(to top, var(--tab-imprevisti-fondo), var(--tab-carta) 70%); }
 .casella--tassa .casella__icona { color: #8a6a12; }
 .casella--stazione .casella__icona { width: calc(var(--u) * 0.6); height: calc(var(--u) * 0.6); }
 .casella--societa .casella__icona { color: #1f6f8a; }
@@ -298,13 +326,30 @@
   background: var(--colore-giocatore, #888);
   border-top: calc(var(--u) * 0.035) solid var(--tab-inchiostro);
   font-family: var(--tab-font-titolo);
+  font-stretch: normal;
   font-size: calc(var(--u) * 0.2);
   font-weight: 800;
   line-height: 1;
 }
 .casella__proprietario[hidden] { display: none; }
+/* Sigla di due caratteri (due giocatori con la stessa iniziale). */
+.pedina__lettera.pedina__lettera--lunga {
+  font-size: calc(var(--u) * 0.18);
+  letter-spacing: -0.03em;
+}
 .casella.posseduta .casella__prezzo { visibility: hidden; }
 .casella.posseduta .casella__testo { padding-bottom: calc(var(--u) * 0.34); }
+/* Dall'alto il lato nord è dritto: il bordo esterno, con la linguetta, è in cima. */
+.tab[data-vista="alto"] .lato-nord .casella__proprietario {
+  top: 0;
+  bottom: auto;
+  border-top: 0;
+  border-bottom: calc(var(--u) * 0.035) solid var(--tab-inchiostro);
+}
+.tab[data-vista="alto"] .lato-nord.posseduta .casella__testo {
+  padding-top: calc(var(--u) * 0.34);
+  padding-bottom: calc(var(--u) * 0.1);
+}
 .casella.mia .casella__proprietario::after {
   content: "";
   position: absolute;
@@ -313,12 +358,22 @@
   opacity: 0.7;
 }
 
-/* Ipoteca: cartoncino spento, tratteggio e timbro. */
-.casella.ipotecata .casella__faccia {
-  background:
-    repeating-linear-gradient(135deg, rgba(20, 35, 30, 0.13) 0 calc(var(--u) * 0.05), transparent 0 calc(var(--u) * 0.14)),
-    #e4dcc6;
+/* Ipoteca: cartoncino spento, tratteggio e timbro. Il tratteggio è uno strato
+   sotto il testo che compare in dissolvenza (uno sfondo a righe non si può
+   sfumare), il colore del cartoncino e la fascia cambiano con una transizione. */
+.casella__faccia::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-linear-gradient(135deg, rgba(20, 35, 30, 0.13) 0 calc(var(--u) * 0.05), transparent 0 calc(var(--u) * 0.14));
+  opacity: 0;
+  transition: opacity 240ms;
+  pointer-events: none;
 }
+.casella.ipotecata .casella__faccia { background: #e4dcc6; }
+.casella.ipotecata .casella__faccia::before { opacity: 1; }
+.casella__banda { transition: filter 240ms; }
 .casella.ipotecata .casella__banda { filter: saturate(0.35) brightness(1.05); }
 .casella__timbro {
   position: absolute;
@@ -337,6 +392,16 @@
   white-space: nowrap;
 }
 .casella__timbro[hidden] { display: none; }
+/* Il timbro batte sulla casella quando si ipoteca e sfuma quando si riscatta
+   (le classi le mette tabellone.js, mai al primo disegno). */
+.casella.timbro-entra .casella__timbro { animation: timbro-batte 280ms cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.casella.timbro-esce .casella__timbro { animation: timbro-via 200ms ease-in both; }
+@keyframes timbro-batte {
+  from { opacity: 0; transform: translate(-50%, -50%) rotate(-28deg) scale(1.7); }
+}
+@keyframes timbro-via {
+  to { opacity: 0; transform: translate(-50%, -50%) rotate(-28deg) scale(0.85); }
+}
 
 /* --------------------------------------------------------------------------
  * Angoli
@@ -351,9 +416,13 @@
 .angolo--via .casella__testo { transform: rotate(-45deg); }
 .angolo--parcheggio .casella__testo { transform: rotate(135deg); }
 .angolo--vaiInPrigione .casella__testo { transform: rotate(-135deg); }
+/* Dall'alto i due angoli lontani erano capovolti: restano in diagonale, ma dritti per chi guarda. */
+.tab[data-vista="alto"] .angolo--parcheggio .casella__testo { transform: rotate(-45deg); }
+.tab[data-vista="alto"] .angolo--vaiInPrigione .casella__testo { transform: rotate(45deg); }
 
 .angolo__titolo {
   font-family: var(--tab-font-titolo);
+  font-stretch: normal;
   font-size: calc(var(--u) * 0.3);
   font-weight: 800;
   line-height: 1;
@@ -463,6 +532,10 @@
   text-align: center;
   max-width: 100%;
 }
+/* In vista inclinata i dadi sono cubi in piedi e, visti di sbieco, coprono
+   più di una casella di piano dietro di sé: la riga della fase finiva lì
+   sotto. Più distacco fra il turno e i dadi (dall'alto non serve). */
+.tab:not([data-vista="alto"]) .tab-turno { margin-bottom: calc(var(--u) * 0.6); }
 .tab-turno__chi {
   display: flex;
   align-items: center;
@@ -538,7 +611,7 @@
   position: absolute;
   inset: 0;
   transform-style: preserve-3d;
-  transition: transform 680ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  transition: transform calc(680ms * var(--veloce, 1)) cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 .dado__faccia {
   position: absolute;
@@ -578,15 +651,11 @@
 .dado__faccia--6 i:nth-child(5) { grid-area: 2 / 1; }
 .dado__faccia--6 i:nth-child(6) { grid-area: 2 / 3; }
 
-.tab-dadi.in-lancio .dado { animation: dado-lancio 700ms cubic-bezier(0.3, 0, 0.4, 1); }
+/* Il lancio (i fotogrammi dado-lancio sono più giù, in "Animazioni e dettagli").
+   Dura 700 ms, meno con "Animazioni veloci": --veloce è lo stesso fattore che
+   tabellone.js applica a DURATA_DADI. */
+.tab-dadi.in-lancio .dado { animation: dado-lancio calc(700ms * var(--veloce, 1)) cubic-bezier(0.3, 0, 0.4, 1); }
 .tab-dadi.in-lancio .dado + .dado { animation-delay: 40ms; }
-@keyframes dado-lancio {
-  0%   { translate: 0 0 0; }
-  35%  { translate: 0 0 calc(var(--u) * 1.5); }
-  70%  { translate: 0 0 0; }
-  82%  { translate: 0 0 calc(var(--u) * 0.25); }
-  100% { translate: 0 0 0; }
-}
 
 .tab-dadi__totale {
   position: absolute;
@@ -687,10 +756,9 @@
   font-size: calc(var(--u) * 0.2);
   color: var(--tab-inchiostro-tenue);
 }
+/* L'ingresso della carta: i fotogrammi carta-pescata e la durata (640 ms) sono
+   più giù, in "Animazioni e dettagli". */
 .tab-carta.pescata { animation: carta-pescata 520ms cubic-bezier(0.2, 0.8, 0.3, 1.2); }
-@keyframes carta-pescata {
-  from { opacity: 0; transform: translateZ(0) rotateX(0deg) scale(0.4); }
-}
 
 /* --------------------------------------------------------------------------
  * Pedine e edifici: sagome in piedi che guardano sempre verso chi gioca
@@ -711,9 +779,25 @@
   height: 0;
   transform-style: preserve-3d;
 }
-.pedina {
-  transition: left var(--durata, 180ms) linear, top var(--durata, 180ms) linear;
+/* Pedine, contratti in volo, importi e onde stanno su un punto del piano che
+   tabellone.js dà in unità di griglia (--px, --py): li sposta `translate`, una
+   trasformazione, e non `left`/`top`, che a ogni fotogramma del cammino
+   rifacevano l'impaginazione. Il punto è lo stesso di prima: x% del lato. */
+.pedina,
+.tab-atto,
+.volo,
+.tab-onda {
+  left: 0;
+  top: 0;
+  translate: calc(var(--px, 0) * var(--u)) calc(var(--py, 0) * var(--u));
 }
+.pedina {
+  transition: translate var(--durata, 180ms) linear;
+}
+/* Quando cambia la misura del tabellone (--u) i pezzi la seguono subito, come
+   le caselle: senza questo scivolerebbero al nuovo posto con la transizione. */
+.tab--rimisura .pedina,
+.tab--rimisura .tab-atto { transition: none; }
 
 .pedina__corpo,
 .edificio__sagoma {
@@ -786,10 +870,8 @@
   50% { transform: scale(1.25); opacity: 0.7; }
 }
 .pedina.disconnessa .pedina__figura { opacity: 0.45; }
+/* Il salto a ogni tappa (i fotogrammi pedina-salto sono più giù, in "Animazioni e dettagli"). */
 .pedina__corpo.salto .pedina__figura { animation: pedina-salto var(--durata-salto, 200ms) ease-out; }
-@keyframes pedina-salto {
-  40% { transform: translateY(calc(var(--u) * -0.4)); }
-}
 
 .edificio__sagoma {
   left: calc(var(--u) * -0.15);
@@ -845,26 +927,74 @@
   padding: 0.6rem;
   border: 1px solid rgba(247, 240, 220, 0.35);
   border-radius: 50%;
-  background: rgba(8, 32, 26, 0.72);
+  /* Niente sfocatura dello sfondo (costava a ogni fotogramma della camera):
+     basta un fondo più coprente. */
+  background: rgba(8, 32, 26, 0.9);
   color: #f7f0dc;
   cursor: pointer;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
   transition: background-color 120ms, color 120ms, transform 120ms;
 }
-.tab__comando:hover:not(:disabled):not([aria-pressed="true"]) { background: rgba(8, 32, 26, 0.95); }
+.tab__comando:hover:not(:disabled):not([aria-pressed="true"]) { background: rgb(8, 32, 26); }
 .tab__comando:active:not(:disabled) { transform: scale(0.94); }
+/* Interruttore acceso: avorio pieno. L'oro resta solo all'azione principale del gioco. */
 .tab__comando[aria-pressed="true"] {
-  background: var(--colore-primario, #e9b949);
-  border-color: transparent;
-  color: #1c1503;
+  background: #f7f0dc;
+  border-color: #f7f0dc;
+  color: #14231e;
 }
 .tab__comando:disabled { opacity: 0.35; cursor: default; }
 .tab__comando:focus-visible { outline: 3px solid #fff3c4; outline-offset: 2px; }
 
+/* Schermi larghi: tutti i comandi in colonna, solo icone ("Altro" non serve). */
+.tab__comandi-altri { display: contents; }
+.tab__comando--altro { display: none; }
+.tab__comando-testo { display: none; }
+
+/* Col dito il bersaglio è almeno 44 px, qualunque sia il corpo del testo. */
+@media (pointer: coarse) {
+  .tab__comando { min-width: max(2.75rem, 44px); min-height: max(2.75rem, 44px); }
+}
+
+/* Telefono: in riga restano Vista dall'alto, Suoni e "Altro", che apre gli
+   altri comandi in una colonna di pulsanti con l'etichetta accanto all'icona. */
 @media (max-width: 40rem) {
   .tab__comandi { flex-direction: row; }
-  .tab__comando { width: 2.5rem; height: 2.5rem; padding: 0.55rem; }
+  .tab__comando .icona { flex: none; width: 1.5rem; height: 1.5rem; }
+  .tab__comando--altro,
+  .tab__comandi-altri .tab__comando {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: auto;
+    padding: 0 0.9rem 0 0.7rem;
+    border-radius: 999px;
+  }
+  .tab__comando--altro .tab__comando-testo,
+  .tab__comandi-altri .tab__comando-testo {
+    display: inline;
+    font-family: var(--font-testo, system-ui, sans-serif);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+  .tab__comandi-altri {
+    position: absolute;
+    /* Il margine interno lascia posto al contorno del focus (la colonna può scorrere). */
+    left: -0.375rem;
+    top: 100%;
+    padding: 0.375rem;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+    /* Se la scena è bassa la colonna scorre, invece di finire tagliata. */
+    max-height: calc(var(--scena-alta) - 3.5rem);
+    overflow-y: auto;
+  }
+  .tab__comandi.aperta .tab__comandi-altri { display: flex; }
+  .tab__comandi-altri .tab__comando { background: rgb(8, 32, 26); }
+  .tab__comandi-altri .tab__comando[aria-pressed="true"] { background: #f7f0dc; }
 }
 
 /* --------------------------------------------------------------------------
@@ -941,6 +1071,11 @@
 @keyframes linguetta-sale {
   from { transform: translateY(100%); }
 }
+/* Dall'alto, sul lato nord, la linguetta sta in cima: entra dal bordo di sopra. */
+.tab[data-vista="alto"] .lato-nord.appena-comprata .casella__proprietario { animation-name: linguetta-scende; }
+@keyframes linguetta-scende {
+  from { transform: translateY(-100%); }
+}
 
 /* Dadi: arrivano lanciati dal bordo, rimbalzano e si fermano. */
 @keyframes dado-lancio {
@@ -961,7 +1096,8 @@
   100% { translate: 0 0 0; }
 }
 .tab-dadi.doppio .dado__faccia { box-shadow: inset 0 0 0 1px rgba(60, 45, 20, 0.35), inset 0 0 calc(var(--s) * 0.3) rgba(200, 16, 46, 0.35); }
-.tab-dadi__totale { animation: totale-entra 320ms cubic-bezier(0.3, 1.6, 0.5, 1); }
+/* È testo: il rimbalzo c'è ma appena accennato (era 1.6). */
+.tab-dadi__totale { animation: totale-entra 320ms cubic-bezier(0.3, 1.2, 0.5, 1); }
 @keyframes totale-entra {
   from { transform: translateX(-50%) scale(0.3); opacity: 0; }
 }
@@ -1039,7 +1175,8 @@
   transform-origin: 0 100%;
   transform: rotateZ(calc(-1 * var(--giro))) rotateX(calc(-1 * var(--tilt))) translateX(-50%);
   opacity: 0;
-  animation: volo-sale 1700ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  /* 1700 ms (DURATA_IMPORTO in tabellone.js), meno con "Animazioni veloci". */
+  animation: volo-sale calc(1700ms * var(--veloce, 1)) cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 /* Il pallino col colore della pedina dice di chi sono i soldi. */
 .volo__testo::before {
@@ -1069,9 +1206,19 @@
   55%  { opacity: 1; transform: translateZ(calc(var(--u) * 1.2)) rotateX(calc(-0.6 * var(--tilt))) rotateY(0deg) scale(1.08); }
 }
 .tab-carta.pescata { animation-duration: 640ms; }
+/* Messa via (clic, tempo scaduto, nuovo lancio): una breve uscita verso il
+   mazzo invece di sparire di colpo. La classe la mette tabellone.js, che dopo
+   200 ms (USCITA_CARTA) nasconde la carta. */
+.tab-carta.in-uscita {
+  animation: carta-via 200ms ease-in both;
+  pointer-events: none;
+}
+@keyframes carta-via {
+  to { opacity: 0; transform: translateZ(0) rotateX(calc(-0.5 * var(--tilt))) scale(0.8); }
+}
 
-/* Cambio di turno: il nome al centro entra con un piccolo rimbalzo. */
-.tab-turno.cambio { animation: turno-cambia 620ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+/* Cambio di turno: il nome al centro entra con un rimbalzo appena accennato (è testo: era 1.5). */
+.tab-turno.cambio { animation: turno-cambia 620ms cubic-bezier(0.3, 1.15, 0.5, 1); }
 @keyframes turno-cambia {
   0%  { transform: translateY(calc(var(--u) * -0.5)) scale(0.7); opacity: 0; }
   60% { opacity: 1; }
@@ -1081,6 +1228,14 @@
 .pedina.di-turno.atterra .pedina__figura { animation: pedina-atterra 520ms cubic-bezier(0.3, 1.4, 0.5, 1); }
 @keyframes pedina-respira {
   50% { transform: translateY(calc(var(--u) * -0.07)) scale(1.03); }
+}
+
+/* Bancarotta: la pedina esce di scena (si abbassa e svanisce, 420 ms come
+   USCITA_PEDINA in tabellone.js) prima di essere tolta. */
+.pedina.esce .pedina__figura { animation: pedina-esce 420ms ease-in both; }
+.pedina.esce .pedina__ombra { opacity: 0; transition: opacity 300ms; animation: none; }
+@keyframes pedina-esce {
+  to { transform: translateY(calc(var(--u) * 0.25)) scale(0.55); opacity: 0; }
 }
 
 /* I mazzi "respirano" appena: sono carte vive, non un disegno. */
@@ -1129,10 +1284,8 @@
 @media (hover: hover) {
   .tab__comandi { opacity: 0.55; transition: opacity 150ms; }
   .tab__comandi:hover,
-  .tab__comandi:focus-within { opacity: 1; }
-}
-@media (max-width: 40rem) {
-  .tab__comando { width: 2.25rem; height: 2.25rem; padding: 0.5rem; }
+  .tab__comandi:focus-within,
+  .tab__comandi.aperta { opacity: 1; }
 }
 
 /* --------------------------------------------------------------------------
@@ -1191,13 +1344,23 @@
 }
 
 /* Giocatore in luce (ci si passa sopra nel pannello): le sue caselle si
-   alzano col suo colore, le altre si abbassano, la sua pedina si accende. */
-.casella__faccia {
-  transition: background-color 120ms, transform 160ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 160ms, filter 200ms;
+   alzano col suo colore, le altre si abbassano, la sua pedina si accende.
+   Ad abbassarle è un solo velo scuro steso sull'anello delle caselle, che
+   compare in dissolvenza: le caselle in luce si alzano sopra il velo, le
+   altre restano sotto. (Prima si animava un filtro su ognuna delle caselle.) */
+.tab__griglia::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Solo l'anello delle caselle (largo quanto un angolo): il centro resta com'è. */
+  border: calc(var(--u) * 1.6) solid rgba(8, 20, 16, 0.55);
+  /* Appena sopra le caselle a riposo e il riflesso, sotto quelle in luce. */
+  transform: translateZ(1px);
+  opacity: 0;
+  transition: opacity 200ms;
+  pointer-events: none;
 }
-.tab--luce .casella:not(.in-luce) .casella__faccia {
-  filter: brightness(0.5) saturate(0.5);
-}
+.tab--luce .tab__griglia::before { opacity: 1; }
 .tab--luce .casella.in-luce .casella__faccia {
   transform: translate(-50%, -50%) rotate(var(--verso, 0deg)) translateZ(calc(var(--u) * 0.14));
   box-shadow:
@@ -1225,13 +1388,13 @@
 .casella.in-consegna .casella__proprietario { visibility: hidden; }
 .casella.in-consegna .casella__prezzo { visibility: visible; }
 
-/* Il punto si sposta sul piano (left/top), il cartoncino sopra fa l'arco. */
+/* Il punto si sposta sul piano (translate, come le pedine), il cartoncino sopra fa l'arco. */
 .tab-atto {
   position: absolute;
   width: 0;
   height: 0;
   transform-style: preserve-3d;
-  transition: left var(--volo, 560ms) cubic-bezier(0.35, 0.1, 0.3, 1), top var(--volo, 560ms) cubic-bezier(0.35, 0.1, 0.3, 1);
+  transition: translate var(--volo, 560ms) cubic-bezier(0.35, 0.1, 0.3, 1);
 }
 .tab-atto__carta {
   position: absolute;

@@ -402,10 +402,19 @@ Il client può ignorarli; `statoPubblico` li lascia (non sono segreti).
 |---|---|---|
 | `scadenza` | `{ traMs, durataMs, giocatori }` | il timer d'inattività in corso (§3.4): fra quanti millisecondi **dall'invio** scade, quanto dura in tutto e chi deve agire. Assente in `lobby`, a partita finita e quando il timer è fermo. Il client lo usa per il conto alla rovescia dell'asta e per quello della fine del turno (fase `mossa`, nel pannello) |
 | `scadenzaScambio` | `{ traMs, durataMs, massimoMs, prorogaMs }` | solo con una proposta di scambio in attesa: fra quanto scade, quanto dura in tutto finora (90 s più i «prendi tempo»), il massimo (150 s) e quanto aggiunge ogni «prendi tempo» (30 s) (§3.4) |
-| `chiusuraTraMs` | `number` | solo in `finePartita`: fra quanti millisecondi la stanza si chiude da sola (§3.4) |
+| `chiusuraTraMs` | `number` | solo in `finePartita`: fra quanti millisecondi la stanza si chiude da sola (§3.4). Dopo una `rivincita` lo stato è di `lobby` e il campo non c'è più |
+| `avvio` | `string` (8 caratteri) | la «vita» della stanza nella memoria del server: resta uguale per tutta la partita, cambia quando il server riparte e ricarica la stanza dal salvataggio (`stanze.importa`) e a ogni `rivincita`. Non viene salvato su file. Vedi sotto |
+| `logSoloNuovi` | `true` | solo negli `stato` di aggiornamento: `log` contiene soltanto gli eventi nuovi dall'aggiornamento precedente (§1.10) |
 
 Sono durate e non orari perché l'orologio del browser non è quello del server:
 il client le somma al proprio `Date.now()` quando riceve lo stato.
+
+**`avvio` e versioni.** Il client scarta uno `stato` con `versione` più bassa
+di quella che ha già solo se `avvio` è lo stesso. Se `avvio` è cambiato lo
+stato va preso così com'è, senza confronto di versione, e la sua cronaca
+sostituisce quella in memoria: dopo un riavvio del server lo stato ripristinato
+dal file può avere una versione più bassa di quella vista dal client (il
+salvataggio è ogni 5 secondi), e dopo una rivincita la cronaca ricomincia.
 
 ### 1.9 ter Regole, lancio iniziale e piatto
 
@@ -430,11 +439,22 @@ fallito); le sue proprietà tornano alla banca senza aste.
 
 `log` contiene gli ultimi **200** eventi (§6) in ordine cronologico, stesso
 shape dei messaggi `evento`. Serve a chi si riconnette per ricostruire la
-cronaca. Per non spedire a ogni azione tutta la cronaca, nei messaggi `stato`
-di aggiornamento il server include solo gli ultimi **30** eventi
-(`LIMITI.LOG_BREVE`); il log completo arriva nello `stato` inviato a chi si
-riconnette (§3.2). Il client ricuce i due (`unisciLog` in `app.js`), quindi
-`StatoClient.partita.log` è sempre la cronaca intera.
+cronaca. Nello `stato` inviato ai client (`stanze.statoPerClient`) viaggia in
+tre forme:
+
+| Forma | Quando | Cosa fa il client |
+|---|---|---|
+| solo gli eventi nuovi, con `logSoloNuovi: true` | ogni `stato` di aggiornamento (`stanze.diffondiAggiornamento`): gli eventi aggiunti alla cronaca dall'aggiornamento precedente, cioè di norma gli stessi appena arrivati come `evento`; `[]` se non è successo niente di nuovo | li accoda a quelli che ha |
+| cronaca completa (fino a 200 eventi), senza `logSoloNuovi` | lo `stato` per chi entra (`entraStanza`) o rientra (`riconnetti`) | la ricuce con quella che ha (o la prende così com'è se non ne ha) |
+| coda: gli ultimi **30** eventi (`LIMITI.LOG_BREVE`), senza `logSoloNuovi` | `riconnetti` ripetuto su un socket già nella stanza (§3.2) | la ricuce ritrovando il suo ultimo evento |
+
+Il server ricorda fin dove è arrivato con `stanza.logDiffuso` (la cronaca
+all'ultima diffusione) e ricava gli eventi nuovi allineando le due cronache
+(`eventiNuovi` in `stanze.js`): se non combaciano più (non dovrebbe succedere)
+ripiega sulla coda. Il client usa `unisciLog(precedente, nuovo, soloNuovi)` in
+`app.js`, quindi `StatoClient.partita.log` è sempre la cronaca intera. Un
+socket riceve la cronaca completa prima di qualunque aggiornamento, e poi tutti
+gli aggiornamenti in ordine: per questo accodare basta.
 
 ---
 
@@ -638,13 +658,16 @@ Usato dal motore; esportato per i test.
 | `tipo` | Campi | Risposta | Note |
 |---|---|---|---|
 | `creaStanza` | — | `stanzaCreata` al mittente | Non entra nella stanza: va seguito da `entraStanza`. `TROPPE_STANZE` oltre 5 stanze create dalla stessa connessione, 10 aperte dallo stesso indirizzo IP, o 200 aperte sul server tutte con giocatori dentro (se ce n'è una senza giocatori, la più vecchia viene chiusa per fare posto). |
-| `entraStanza` | `codice`, `nome`, `colore?` | `entrato` al mittente, poi `evento giocatoreEntrato` + `stato` a tutti | Solo in fase `lobby`, max 6 giocatori. |
+| `entraStanza` | `codice`, `nome`, `colore?` | `entrato` al mittente, poi `evento giocatoreEntrato` + `stato` a tutti (al mittente con il log **completo** della sala, §1.10) | Solo in fase `lobby`, max 6 giocatori. |
 | `impostaRegole` | `regole` | `evento regoleImpostate` + `stato` a tutti | Solo in `lobby`, solo host o admin (`NON_ADMIN`). `regole` anche parziale: le chiavi mancanti prendono il predefinito, chiavi o valori sconosciuti → `MESSAGGIO_NON_VALIDO` (§1.9 ter). Restano in `stato.regole` anche se entra o esce qualcuno. |
 | `avviaPartita` | `regole?` | `evento partitaIniziata` (+ `proprietaIniziali`) + `stato` a tutti | Solo host o admin, almeno 2 giocatori connessi. Usa `regole` se ci sono, altrimenti quelle di `impostaRegole`; senza nessuna delle due → `REGOLE_DA_IMPOSTARE`. La partita parte in fase `ordine` (lancio iniziale). |
 | `azione` | `azione: { tipo, … }` (§2.4) | a tutti `evento`* + `stato`; al mittente `errore` se rifiutata | Il server ricava `giocatoreId` dal socket, mai dal messaggio. |
-| `riconnetti` | `codice`, `token` | `entrato` + `stato` (con il log **completo**) al mittente; poi `evento connessione` + `stato` a tutti | Riassocia il socket al giocatore. Funziona anche in lobby. L'eventuale socket precedente dello stesso giocatore viene chiuso con codice `4001`. |
+| `riconnetti` | `codice`, `token` | `entrato` + `stato` (con il log **completo**) al mittente; poi `evento connessione` a tutti e `stato` agli altri (il mittente ha già quello completo, con la stessa versione: non lo riceve due volte) | Riassocia il socket al giocatore. Funziona anche in lobby. L'eventuale socket precedente dello stesso giocatore viene chiuso con codice `4001`. Ripetuto su un socket già in quella stanza con quel token: solo al mittente `entrato` + `stato` con la coda della cronaca (ultimi 30 eventi, §1.10), niente agli altri. |
 | `esciStanza` | — | `evento giocatoreUscito` + `stato` a tutti | Solo in `lobby`. In partita si esce con l'azione `abbandona` (§2.4); la semplice disconnessione lascia il giocatore in partita (`connesso: false`). |
+| `rivincita` | — | `evento rivincita` + `stato` (di `lobby`) a tutti; al mittente `errore` se rifiutata | Solo in `finePartita`, da qualunque giocatore della stanza ancora collegato (anche chi ha fatto bancarotta): la stanza non si chiude e torna in sala d'attesa (§3.4, punto 3). Errori: `FASE_ERRATA` fuori da `finePartita` (`dettagli: { fase }`, messaggio «La rivincita si può chiedere solo a partita finita»), `NON_IN_STANZA` se il socket non è in una stanza (anche perché nel frattempo è stata chiusa). |
 | `ping` | — | `pong` | opzionale, keep-alive dal browser ogni 25 s |
+
+Gli altri messaggi (admin, regole, tempi) sono nella tabella di §3.7 Admin.
 
 Esempi:
 
@@ -655,6 +678,7 @@ Esempi:
 { "tipo": "azione", "rif": "a1", "azione": { "tipo": "lanciaDadi" } }
 { "tipo": "azione", "azione": { "tipo": "costruisci", "casella": 1 } }
 { "tipo": "riconnetti", "codice": "K7PQ2M", "token": "3f1a9c0e7b2d4f6a8c1e3b5d7f9a0c2e" }
+{ "tipo": "rivincita" }
 ```
 
 ### 3.3 Messaggi server → client
@@ -776,6 +800,30 @@ Esempi:
    ore, e i 10 minuti valgono solo dopo che qualcuno è rientrato e uscito. Ai socket ancora
    collegati arriva `errore STANZA_INESISTENTE` (senza `rif`) e poi la
    chiusura con codice `4002`; il client torna alla schermata iniziale.
+
+   **Rivincita.** In quei 30 secondi un giocatore collegato può mandare
+   `{ "tipo": "rivincita" }` (`stanze.rivincita`): il timer di chiusura viene
+   annullato e la stanza torna in sala d'attesa con lo stesso codice e lo
+   stesso link. Restano i giocatori **collegati in quel momento** (anche chi
+   aveva fatto bancarotta), con nome, colore, `id` e token di prima; chi è
+   scollegato esce dalla stanza e il suo token non vale più (`riconnetti` →
+   `TOKEN_NON_VALIDO`; può rientrare come giocatore nuovo con `entraStanza`).
+   L'host resta quello di fine partita se è collegato, altrimenti passa
+   all'admin o al primo giocatore rimasto. Attenzione: in partita il ruolo
+   lascia l'host che fa bancarotta (`stanze.aggiornaHost`), quindi a fine
+   partita l'host è di norma chi ha vinto, salvo che ci sia un admin. Le
+   regole scelte restano (`regole`, `regoleImpostate: true`: l'host può
+   avviare subito con `avviaPartita`, o cambiarle con `impostaRegole`).
+   Lo stato che arriva a tutti, dopo l'`evento` `rivincita` («Anna propone la
+   rivincita: si torna in sala d'attesa», `dati: { giocatoreId }`), è quello
+   di una stanza appena creata con quei giocatori: `fase: 'lobby'`,
+   `versione` + 1, denaro 0, nessuna proprietà, `vincitoreId: null`, mazzi
+   vuoti (si rimescolano all'avvio), `log` con il solo evento `rivincita`,
+   nessun `chiusuraTraMs` e un `avvio` nuovo (§1.9 quater): il client butta
+   la cronaca della partita finita e mostra la sala d'attesa. Da lì vale
+   tutto ciò che vale in `lobby` (ingressi, uscite, i 60 s degli scollegati,
+   `LOBBY_SOLITARIA_MS`), e la partita successiva, quando finisce, fa
+   ripartire i 30 secondi.
 4. Un socket appartiene al massimo a una stanza. `creaStanza`/`entraStanza` da
    un socket già in stanza → `errore GIA_IN_STANZA`.
 5. Codici di chiusura WebSocket dedicati (`protocollo.CHIUSURE`):
@@ -792,7 +840,7 @@ Esempi:
 | Metodo e percorso | Risposta |
 |---|---|
 | `GET /` | `client/index.html` |
-| `GET /<file>` | file statico sotto `client/` (MIME per `.html .css .js .mjs .json .svg .png .jpg .webp .woff2 .ico`); percorsi con `..` → 403; non trovato → 404. Cache: `no-cache` in sviluppo. |
+| `GET /<file>` | file statico sotto `client/` (MIME per `.html .css .js .mjs .json .svg .png .jpg .webp .woff2 .ico`); percorsi con `..` → 403; non trovato → 404. Cache: sempre `Cache-Control: no-cache` con `ETag` (il browser richiede ogni volta ma riscarica solo ciò che è cambiato: vedi la riga sui file statici più sotto). |
 | `GET /dati/tabellone.js` | ES module **generato** dal CommonJS `server/gioco/tabellone.js`: una riga `export const NOME = <JSON>;` per ogni export JSON-serializzabile (funzioni escluse). Il client fa `import { CASELLE, GRUPPI } from '/dati/tabellone.js'`. |
 | `GET /dati/carte.js` | idem per `server/gioco/carte.js`: `import { PROBABILITA, IMPREVISTI } from '/dati/carte.js'`. |
 | `GET /dati/regole.js` | idem per `server/gioco/regole.js`: `import { REGOLE, PREDEFINITE } from '/dati/regole.js'` (finestra delle regole e riepilogo in sala d'attesa). |
@@ -810,7 +858,17 @@ inline né risorse esterne.
 
 ### 3.6 `server/stanze.js`
 
-Registro in memoria delle stanze (nessuna persistenza in fase 1).
+Registro in memoria delle stanze. La persistenza è di `server/salvataggio.js`:
+ogni 5 secondi guarda le stanze esportate (`stanze.esporta`) e, solo se
+qualcosa è cambiato dall'ultima scrittura riuscita, le serializza e le scrive
+nel file di `SALVATAGGIO` (§0.1) con una scrittura atomica; all'avvio le
+ricarica con `stanze.importa`. Per capire se qualcosa è cambiato non serializza
+niente: confronta per identità lo `stato` di ogni stanza (le stanze non lo
+modificano mai sul posto, ne creano uno nuovo a ogni cambiamento) e una
+stringa con i campi piccoli (host, admin, giocatori con i token, versione).
+`salvaOra({ comunque: true })` scrive in ogni caso: lo usa la chiusura
+ordinata del server, che scatta con `SIGINT` (Ctrl+C), `SIGTERM` e `SIGHUP`
+(finestra del Terminale chiusa) e salva prima di ogni altra cosa.
 
 ```js
 const stanze = require('./stanze');
@@ -822,9 +880,13 @@ stanze.esci(stanza, giocatoreId) → void                    // solo in lobby
 stanze.disconnetti(stanza, giocatoreId, { ora, random }) → { eventi }   // connesso=false + timer di §3.4
 stanze.avvia(stanza, giocatoreId, { random, ora }) → { eventi } | { errore }
 stanze.applica(stanza, giocatoreId, azione, { random, ora }) → { eventi } | { errore }
-stanze.statoPerClient(stanza, { completo? }) → StatoPartita   // senza mazzi; log breve salvo completo: true
-stanze.broadcast(stanza, messaggio) → void                 // a tutti i socket connessi
-stanze.diffondiAggiornamento(stanza, eventi) → void        // prima gli `evento`, poi lo `stato` (log breve)
+stanze.rivincita(stanza, giocatoreId, { ora }) → { eventi } | { errore }   // da finePartita alla sala d'attesa (§3.4)
+stanze.statoPerClient(stanza, { completo?, coda? }) → StatoPartita   // senza mazzi, con `avvio`; log: solo eventi nuovi (logSoloNuovi), tutto con completo: true, ultimi 30 con coda: true (§1.10)
+stanze.broadcast(stanza, messaggio, tranne?) → void        // a tutti i socket connessi, meno quelli dell'elenco `tranne`
+stanze.diffondiAggiornamento(stanza, eventi, { completoPer?, giaAggiornato? }) → void
+                                                           // prima gli `evento`, poi lo `stato` con i soli eventi nuovi;
+                                                           // al socket `completoPer` lo stato va con il log completo (chi entra),
+                                                           // al socket `giaAggiornato` vanno solo gli eventi (chi rientra ha già lo stato completo)
 stanze.sorvegliaDisconnessi(stanza, { ora, random }) → void   // programma i timer dei disconnessi bloccanti
 stanze.sbloccaDisconnesso(stanza, giocatoreId, { ora, random }) → void     // ciò che fa il timer dei 45 s
 stanze.bancarottaDisconnesso(stanza, giocatoreId, { ora, random }) → void  // ciò che fa il timer dei 3 minuti
@@ -844,7 +906,9 @@ stanze.TEMPI                                               // durate di §3.4 in
 
 `Stanza = { codice, hostId, creataIl, aggiornataIl, stato: StatoPartita,
 giocatori: Map<giocatoreId, { id, nome, colore, token, connesso, socket }>,
-timer: Map<'giocatoreId|nome', Timeout> }`.
+timer: Map<'giocatoreId|nome', Timeout>, avvio, logDiffuso }` (`avvio`:
+§1.9 quater; `logDiffuso`: la cronaca all'ultima diffusione, §1.10; nessuno
+dei due viene salvato su file).
 I `token` e i `socket` **non** finiscono mai nello stato. I nomi sono unici
 nella stanza ignorando maiuscole e segni diacritici (`protocollo.chiaveNome`).
 
@@ -852,7 +916,9 @@ nella stanza ignorando maiuscole e segni diacritici (`protocollo.chiaveNome`).
 
 ```js
 const P = require('./protocollo');
-P.MESSAGGI_CLIENT      // ['creaStanza','entraStanza','avviaPartita','azione','riconnetti','esciStanza','ping']
+P.MESSAGGI_CLIENT      // ['creaStanza','entraStanza','avviaPartita','azione','riconnetti','esciStanza','ping',
+                       //  'autenticaAdmin','chiudiStanza','cacciaGiocatore','cediAdmin','lasciaAdmin','impostaRegole',
+                       //  'prendoTempo','tempoScambio','rivincita']
 P.MESSAGGI_SERVER      // ['stanzaCreata','entrato','stato','evento','errore','pong']
 P.ERRORI               // { NON_IL_TUO_TURNO: 'Non è il tuo turno', ... } (§7)
 P.COLORI_GIOCATORE     // palette §0.5
@@ -1251,6 +1317,7 @@ Esempi:
 | `debitoSaldato` | `{ creditoreId \| null, importo }` |
 | `bancarotta` | `{ creditoreId \| null, proprieta: [indici], denaro }` |
 | `finePartita` | `{ vincitoreId }` |
+| `rivincita` | `{ giocatoreId }` (chi l'ha chiesta; testo «Anna propone la rivincita: si torna in sala d'attesa»). È il primo e unico evento della cronaca della sala d'attesa che segue (§3.4) |
 
 ---
 

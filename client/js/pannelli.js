@@ -182,15 +182,56 @@ const GRUPPI_AZIONI = [
     ],
   },
   {
-    etichetta: 'Prigione, debiti e uscita',
+    etichetta: 'Prigione e debiti',
     pulsanti: [
       { id: 'cauzione', testo: 'Paga la cauzione', tipo: 'pagaCauzione' },
       { id: 'carta', testo: 'Usa la carta prigione', tipo: 'usaCartaPrigione' },
       { id: 'bancarotta', testo: 'Dichiara bancarotta', tipo: 'dichiaraBancarotta', pericolo: true },
-      { id: 'abbandona', testo: 'Abbandona la partita', tipo: 'abbandona', pericolo: true },
+    ],
+  },
+  {
+    // Sempre a portata di mano ma in sordina: il rosso arriva solo nella conferma.
+    etichetta: 'Uscita',
+    pulsanti: [
+      { id: 'abbandona', testo: 'Abbandona la partita', tipo: 'abbandona', quieto: true },
     ],
   },
 ];
+
+const FASI_DEL_TURNO = new Set(['daLanciare', 'mossa', 'daDecidereAcquisto', 'lancioAffitto']);
+
+/**
+ * Le azioni da mostrare adesso nel pannello. Fuori dal proprio turno restano
+ * solo quelle che si possono davvero fare (più «Abbandona»): un muro di
+ * pulsanti spenti non aiuta nessuno. Al proprio turno si vedono le mosse del
+ * turno e della gestione anche se bloccate, così il motivo si può leggere;
+ * prigione e bancarotta compaiono solo quando servono.
+ * @param {(def: object) => string|null} motivoDi  Perché l'azione è bloccata (null = si può fare).
+ * @returns {string[]} id dei pulsanti visibili
+ */
+export function azioniInVista(p, mio, motivoDi) {
+  const io = giocatoreDa(p, mio);
+  if (!io || io.fallito || p.fase === 'finePartita') return [];
+  const mioTurno = !!p.turno && p.turno.giocatoreId === mio;
+  const fase = p.fase;
+  const visibili = [];
+  for (const gruppo of GRUPPI_AZIONI) {
+    for (const def of gruppo.pulsanti) {
+      const libera = !motivoDi(def);
+      let mostra = libera;
+      if (def.id === 'abbandona') mostra = true;
+      else if (!libera && mioTurno) {
+        if (def.id === 'lancia') mostra = FASI_DEL_TURNO.has(fase) || fase === 'ordine';
+        else if (def.id === 'finisci') mostra = fase === 'daLanciare' || fase === 'mossa';
+        else if (def.id === 'compra' || def.id === 'asta') mostra = fase === 'daDecidereAcquisto';
+        else if (def.gestione || def.id === 'scambio') mostra = fase === 'daLanciare' || fase === 'mossa';
+        else if (def.id === 'cauzione' || def.id === 'carta') mostra = !!io.inPrigione && fase === 'daLanciare';
+      }
+      if (mostra) visibili.push(def.id);
+    }
+  }
+  return visibili;
+}
 
 /** Prima proprietà idonea per una modalità di gestione, o il motivo per cui non ce n'è. */
 function idoneitaGestione(p, mio, modalita) {
@@ -350,10 +391,12 @@ function monta(radice) {
   const avvisi = el('div', { class: 'pn-avvisi' });
 
   const pulsanti = new Map();
+  const attesa = el('p', { class: 'pn-azioni__attesa', hidden: true });
   const azioni = el('div', { class: 'pn-azioni', id: idAzioni },
+    attesa,
     GRUPPI_AZIONI.map((g) => el('div', { class: 'pn-azioni__gruppo', role: 'group', 'aria-label': g.etichetta },
       g.pulsanti.map((def) => {
-        const b = pulsante({ testo: def.testo, chiave: `pn-${def.id}`, pericolo: !!def.pericolo });
+        const b = pulsante({ testo: def.testo, chiave: `pn-${def.id}`, pericolo: !!def.pericolo, classe: def.quieto ? 'btn--quieto btn--piccolo' : '' });
         b.classList.add(`azione--${def.id}`);
         pulsanti.set(def.id, { def, nodo: b });
         return b;
@@ -390,12 +433,14 @@ function monta(radice) {
   const sezCronaca = el('section', { class: 'pn-sezione pn-sezione--cronaca', id: idSezC, dataset: { sezione: 'cronaca' } },
     el('h2', { class: 'pn-sezione__titolo', text: 'Cronaca' }), cronaca);
 
-  const nodo = el('div', { class: 'pn' }, turno, schede, sezGiocatori, sezCronaca);
+  // La cronaca sta subito sotto il turno: con sei giocatori, in fondo alle loro
+  // schede non si vedeva più senza scorrere. (Sui telefoni sono due schede.)
+  const nodo = el('div', { class: 'pn' }, turno, schede, sezCronaca, sezGiocatori);
   radice.replaceChildren(nodo);
   radice.classList.add('pannelli-pronti');
 
   ui = {
-    radice, nodo, turno, titolo, guida, dadi, mioDenaro, tempoTurno, proposta, avvisi, azioni, maniglia, pulsanti,
+    radice, nodo, turno, titolo, guida, dadi, mioDenaro, tempoTurno, proposta, avvisi, azioni, attesa, maniglia, pulsanti,
     schede, tab: { giocatori: tabG, cronaca: tabC }, sezioni: { giocatori: sezGiocatori, cronaca: sezCronaca },
     elencoGiocatori, cronaca, schedaAttiva: 'giocatori', firmaAvvisi: '', firmeGiocatori: new Map(),
     // La cronaca segue la partita finché l'utente non la scorre all'indietro.
@@ -421,7 +466,28 @@ function monta(radice) {
   elencoGiocatori.addEventListener('focusout', () => mettiInLuce(null));
 
   // Cassetto delle azioni (schermi stretti).
-  maniglia.addEventListener('click', () => impostaCassetto(maniglia.getAttribute('aria-expanded') !== 'true'));
+  maniglia.addEventListener('click', () => {
+    const apre = maniglia.getAttribute('aria-expanded') !== 'true';
+    impostaCassetto(apre);
+    // Chi apre il cassetto sta decidendo: come per le finestre di gestione,
+    // il tempo per finire il turno si allunga.
+    if (apre && dialoghi.serveTempo(ultimaVista.p, ultimaVista.mio, 'gestione')) invia({ tipo: 'prendoTempo' });
+  });
+
+  // Invio (o barra spaziatrice) fa la mossa principale anche senza andare a
+  // cercare il pulsante: vale solo se il focus non è già su un comando.
+  if (!scorciatoiaPronta) {
+    scorciatoiaPronta = true;
+    document.addEventListener('keydown', (e) => {
+      if (!scorciatoiaAmmessa(e, document.activeElement, dialoghi.aperto())) return;
+      const principale = ui && ui.radice.isConnected && !ui.radice.hidden && !ui.radice.classList.contains('pn-attesa')
+        ? ui.radice.querySelector('.pn-turno .azione--principale .btn:not([aria-disabled="true"])') : null;
+      if (!principale) return;
+      e.preventDefault();
+      principale.focus({ preventScroll: true });
+      principale.click();
+    });
+  }
   turno.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && ui.stretto.matches && maniglia.getAttribute('aria-expanded') === 'true') {
       impostaCassetto(false);
@@ -479,6 +545,23 @@ function cronacaInFondo() {
   const lista = ui.cronaca;
   if (typeof lista.scrollTo === 'function') lista.scrollTo({ top: lista.scrollHeight, behavior: 'instant' });
   else lista.scrollTop = lista.scrollHeight;
+}
+
+let scorciatoiaPronta = false;
+
+const SELETTORE_COMANDO = 'button, a[href], input, select, textarea, summary, [contenteditable], [role="button"], [role="tab"], [role="log"]';
+
+/**
+ * Invio o Spazio valgono come «fai la mossa principale»? Solo senza finestre
+ * aperte, senza tasti modificatori e con il focus fuori da pulsanti, campi e
+ * cronaca (lì i tasti fanno già il loro mestiere).
+ */
+export function scorciatoiaAmmessa(e, attivo, finestraAperta) {
+  if (!e || (e.key !== 'Enter' && e.key !== ' ')) return false;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return false;
+  if (finestraAperta) return false;
+  if (attivo && typeof attivo.closest === 'function' && attivo.closest(SELETTORE_COMANDO)) return false;
+  return true;
 }
 
 function impostaCassetto(aperto) {
@@ -583,7 +666,7 @@ function testoGuida(p, mio) {
       return `${nomeDi(p, d.giocatoreId)} deve ${euro(d.importo)} ${dialoghi.aChi(d.creditoreId === mio ? 'te' : nomeDi(p, d.creditoreId))}.`;
     }
     case 'finePartita':
-      return p.vincitoreId ? `Vince ${p.vincitoreId === mio ? 'tu' : nomeDi(p, p.vincitoreId)}.` : 'La partita è finita.';
+      return p.vincitoreId ? (p.vincitoreId === mio ? 'Hai vinto tu.' : `Vince ${nomeDi(p, p.vincitoreId)}.`) : 'La partita è finita.';
     default:
       return '';
   }
@@ -685,18 +768,48 @@ function disegnaTurno(p, mio) {
   const fuori = !io || io.fallito || p.fase === 'finePartita';
   ui.azioni.hidden = fuori;
   ui.maniglia.hidden = fuori;
+  const stati = new Map();
+  for (const { def } of ui.pulsanti.values()) {
+    stati.set(def.id, io ? statoPulsante(def, p, mio) : { motivo: 'Non partecipi a questa partita', onclick: () => {} });
+  }
+  const inVista = new Set(azioniInVista(p, mio, (def) => stati.get(def.id).motivo));
+  const avevaFocus = ui.azioni.contains(document.activeElement);
   for (const { def, nodo } of ui.pulsanti.values()) {
-    const st = io ? statoPulsante(def, p, mio) : { motivo: 'Non partecipi a questa partita', onclick: () => {} };
+    const st = stati.get(def.id);
     // Senza aste (variante) "Metti all'asta" diventa semplicemente "Non comprare".
     const testo = def.id === 'asta' && p.regole && p.regole.aste === false ? 'Non comprare' : def.testo;
     aggiornaPulsante(nodo, { testo, dettaglio: st.dettaglio || null, motivo: st.motivo, onclick: st.onclick, primario: def.id === principale });
     nodo.classList.toggle('azione--principale', def.id === principale);
+    nodo.hidden = !inVista.has(def.id);
+    if (def.id === principale) nodo._btn.setAttribute('aria-keyshortcuts', 'Enter');
+    else nodo._btn.removeAttribute('aria-keyshortcuts');
   }
+  for (const gruppo of ui.azioni.querySelectorAll('.pn-azioni__gruppo')) {
+    gruppo.hidden = ![...gruppo.children].some((n) => !n.hidden);
+  }
+  // Solo «Abbandona» in vista: una riga dice perché non c'è altro da fare.
+  const soloUscita = !fuori && inVista.size <= 1;
+  const diTurnoOra = giocatoreDa(p, p.turno && p.turno.giocatoreId);
+  const testoAttesa = soloUscita
+    ? (diTurnoOra && diTurnoOra.id !== mio
+      ? `Tocca ${dialoghi.aChi(diTurnoOra.nome)}: le tue mosse compaiono qui quando è il tuo turno.`
+      : 'Adesso non c’è niente da fare: le tue mosse compaiono qui appena servono.')
+    : '';
+  if (ui.attesa.textContent !== testoAttesa) ui.attesa.textContent = testoAttesa;
+  ui.attesa.hidden = !testoAttesa;
   ui.turno.classList.toggle('pn-turno--con-principale', !!principale);
+  ui.turno.classList.toggle('pn-turno--in-attesa', soloUscita);
+  // Il pulsante col focus è appena sparito: il focus va alla mossa principale.
+  if (avevaFocus && !ui.azioni.contains(document.activeElement) && !dialoghi.aperto()) {
+    const dest = ui.azioni.querySelector('.azione--principale .btn') || ui.maniglia;
+    if (dest && dest.getClientRects().length) dest.focus({ preventScroll: true });
+  }
 }
 
 /** Proposte di scambio che questo giocatore ha nascosto (per id). */
 const proposteNascoste = new Set();
+/** Proposte tra altri due giocatori che questo giocatore ha voluto aprire (per id). */
+const proposteAperte = new Set();
 /** L'ultima partita disegnata: i pulsanti Nascondi/Mostra ridisegnano con questa, non con quella della closure. */
 let ultimaVista = { p: null, mio: null };
 
@@ -709,9 +822,16 @@ function ridisegnaProposta(focusSu) {
   if (dest) dest.focus();
 }
 
-/** La proposta in attesa si vede (non è nascosta e la partita non è finita)? */
-export function propostaVisibile(p) {
-  return !!(p && p.scambio && p.fase !== 'finePartita' && !proposteNascoste.has(p.scambio.id));
+/**
+ * La proposta in attesa si vede per intero? Chi la fa e chi la riceve sì,
+ * finché non la nasconde. Agli altri arriva come una riga con «Mostra»: non li
+ * riguarda, e sul telefono la scheda intera copriva mezzo schermo.
+ */
+export function propostaVisibile(p, mio) {
+  if (!p || !p.scambio || p.fase === 'finePartita') return false;
+  const s = p.scambio;
+  if (mio !== undefined && s.daId !== mio && s.aId !== mio) return proposteAperte.has(s.id);
+  return !proposteNascoste.has(s.id);
 }
 
 /**
@@ -721,8 +841,11 @@ export function propostaVisibile(p) {
  */
 function disegnaProposta(p, mio) {
   ultimaVista = { p, mio };
-  if (!p.scambio) proposteNascoste.clear();
-  const visibile = propostaVisibile(p);
+  if (!p.scambio) {
+    proposteNascoste.clear();
+    proposteAperte.clear();
+  }
+  const visibile = propostaVisibile(p, mio);
   const sc = p.scadenzaScambio;
   const firma = visibile
     ? `${p.scambio.id}|${p.versione}|${sc && sc.alle}|${sc && sc.durataMs}|${(giocatoreDa(p, mio) || {}).denaro}`
@@ -735,6 +858,7 @@ function disegnaProposta(p, mio) {
     invia: (azione) => dispatchCorrente && dispatchCorrente(azione),
     nascondi: () => {
       proposteNascoste.add(p.scambio.id);
+      proposteAperte.delete(p.scambio.id);
       ridisegnaProposta('avv-scambio');
     },
   }) : null;
@@ -750,9 +874,10 @@ function disegnaAvvisi(p, mio) {
   const voci = [];
   const s = p.scambio;
   // Proposta nascosta: resta una riga per farla ricomparire.
-  if (s && p.fase !== 'finePartita' && !propostaVisibile(p)) {
+  if (s && p.fase !== 'finePartita' && !propostaVisibile(p, mio)) {
     const mostra = () => {
       proposteNascoste.delete(s.id);
+      proposteAperte.add(s.id);
       ridisegnaProposta('proposta-nascondi');
     };
     if (s.aId === mio) voci.push(['scambio', 'info', `${nomeDi(p, s.daId)} ti propone uno scambio`, 'Mostra', mostra]);
@@ -826,7 +951,7 @@ function firmaGiocatore(p, g, mio) {
     return `${c.indice}:${s.caseCostruite}:${s.ipotecata ? 1 : 0}`;
   }).join(',');
   const diTurno = p.turno && p.turno.giocatoreId === g.id && p.fase !== 'finePartita';
-  return [g.nome, g.colore, g.denaro, g.posizione, g.inPrigione, g.turniInPrigione, g.cartePrigione,
+  return [g.nome, dialoghi.sigleGiocatori(p.giocatori).get(g.id), g.colore, g.denaro, g.posizione, g.inPrigione, g.turniInPrigione, g.cartePrigione,
     g.connesso, g.fallito, diTurno, g.id === mio, g.id === p.vincitoreId, p.hostId === g.id, props].join('|');
 }
 
@@ -880,7 +1005,8 @@ function voceGiocatore(p, g, mio) {
       }))
     : el('p', { class: 'pn-giocatore__vuoto', text: g.fallito ? 'Nessun bene' : 'Ancora nessuna proprietà' });
 
-  const iniziale = (g.nome || '?').trim().charAt(0).toUpperCase();
+  // Due nomi con la stessa iniziale si distinguono dalla sigla, non solo dal colore.
+  const iniziale = dialoghi.sigleGiocatori(p.giocatori).get(g.id) || '?';
   return el('li', {
     class: ['pn-giocatore', diTurno && 'pn-giocatore--turno', g.fallito && 'pn-giocatore--fallito', !g.connesso && 'pn-giocatore--disconnesso', g.id === mio && 'pn-giocatore--mio'].filter(Boolean).join(' '),
     style: { '--colore': g.colore, '--su-colore': dialoghi.testoSu(g.colore) },
@@ -888,7 +1014,7 @@ function voceGiocatore(p, g, mio) {
     dataset: { id: g.id },
   },
   el('div', { class: 'pn-giocatore__testa' },
-    el('span', { class: 'pn-pedina', 'aria-hidden': 'true', text: iniziale }),
+    el('span', { class: `pn-pedina${iniziale.length > 1 ? ' pn-pedina--lunga' : ''}`, 'aria-hidden': 'true', text: iniziale }),
     el('div', { class: 'pn-giocatore__chi' },
       el('h3', { class: 'pn-giocatore__nome' }, g.nome, g.id === mio ? el('span', { class: 'pn-giocatore__tu', text: ' (tu)' }) : null),
       el('p', { class: 'pn-giocatore__dove', text: g.fallito ? 'fuori dalla partita' : (g.inPrigione ? 'in prigione' : `su ${casella ? casella.nome : '…'}`) })),
@@ -996,8 +1122,8 @@ export function testoEvento(ev, p) {
     case 'abbandono':
       if (d.motivo === 'assente') return `${chi} non rientra da troppo tempo ed esce dalla partita`;
       return d.motivo === 'debito' ? `${chi} non ha saldato il debito in tempo ed esce dalla partita` : `${chi} abbandona la partita`;
-    case 'host': return `${chi} è il nuovo host della stanza`;
-    case 'admin': return d.giocatoreId ? `${chi} è l’admin della stanza` : 'La stanza non ha più un admin';
+    case 'host': return `Ora la stanza la guida ${chi}`;
+    case 'admin': return d.giocatoreId ? `${chi} amministra la stanza` : 'La stanza non ha più un amministratore';
     case 'debito': return `${chi} deve ${euro(d.importo)} ${dialoghi.aChi(nomeDi(p, d.creditoreId))}`;
     case 'debitoSaldato': return `${chi} salda il debito di ${euro(d.importo)}`;
     case 'bancarotta': return `${chi} dichiara bancarotta`;
@@ -1074,8 +1200,15 @@ function disegnaCronaca(p) {
 function dialogoRichiesto(p, mio) {
   const io = giocatoreDa(p, mio);
   if (!io) return null;
-  if (p.fase === 'finePartita') return { chiave: `fine|${p.codice}`, tipo: 'finePartita', forte: true };
-  if (io.fallito) return null;
+  if (p.fase === 'finePartita') {
+    const avvio = (p.log || []).find((e) => e && e.tipo === 'partitaIniziata');
+    return { chiave: `fine|${p.codice}|${avvio ? avvio.t : ''}`, tipo: 'finePartita', forte: true };
+  }
+  // Appena fallito (visto succedere, non a pagina ricaricata): la bancarotta ha il suo momento.
+  if (io.fallito) {
+    return appenaFallito && !dialoghi.haAbbandonato(p, mio)
+      ? { chiave: `fuori|${p.codice}|${mio}`, tipo: 'fuori', forte: false } : null;
+  }
   if (p.fase === 'debito' && p.debito && p.debito.giocatoreId === mio) {
     return { chiave: `debito|${p.turno.numero}|${p.debito.importo}|${p.debito.motivo}|${p.debito.creditoreId}`, tipo: 'debito', forte: true };
   }
@@ -1086,11 +1219,9 @@ function dialogoRichiesto(p, mio) {
     return { chiave: `acquisto|${p.turno.numero}|${p.turno.doppiConsecutivi}|${io.posizione}`, tipo: 'acquisto', forte: true };
   }
   // La proposta di scambio non apre più una finestra: è una scheda nel pannello.
-  // Lancio iniziale: la finestra si apre una volta a inizio partita e a ogni spareggio in cui tocca a me.
-  if (p.fase === 'ordine' && p.ordine) {
-    const mioSpareggio = p.ordine.giro > 1 && p.turno.giocatoreId === mio;
-    return { chiave: `ordine|${p.codice}|${mioSpareggio ? p.ordine.giro : 1}`, tipo: 'ordine', forte: false };
-  }
+  // Nemmeno il lancio iniziale: la finestra copriva i dadi proprio mentre si
+  // lanciavano. Chi lancia e chi tocca lo dicono tabellone e pannello; la
+  // tabella dei lanci si apre da «Vedi i lanci».
   if (p.fase === 'daLanciare' && p.turno.giocatoreId === mio && io.inPrigione) {
     return { chiave: `prigione|${p.turno.numero}|${io.turniInPrigione}`, tipo: 'prigione', forte: false };
   }
@@ -1107,8 +1238,27 @@ function apriAutomatici(p, mio) {
   }
   if (aperto && !richiesto.forte) return; // riproviamo quando l'utente chiude il dialogo attuale
   dialoghiMostrati.add(richiesto.chiave);
+  // Partita appena finita: prima i coriandoli sul tabellone, poi la classifica
+  // (che altrimenti li copriva del tutto).
+  if (richiesto.tipo === 'finePartita' && appenaFinita && !movimentoRidotto()) {
+    const codice = p.codice;
+    setTimeout(() => {
+      const ora = ultimaVista.p;
+      if (ora && ora.codice === codice && ora.fase === 'finePartita' && !dialoghi.aperto()) {
+        dialoghi.apri('finePartita', {}, dispatchCorrente);
+      }
+    }, ATTESA_CLASSIFICA_MS);
+    return;
+  }
   dialoghi.apri(richiesto.tipo, {}, dispatchCorrente);
 }
+
+/** Quanto aspetta la classifica dopo l'ultima mossa, per lasciar vedere la festa sul tabellone. */
+export const ATTESA_CLASSIFICA_MS = 2200;
+/** Visti succedere in questa pagina (non trovati già così al caricamento). */
+let appenaFinita = false;
+let appenaFallito = false;
+let vistaPrima = null; // { codice, fase, fallito }
 
 // ---------------------------------------------------------------------------
 // Punto d'ingresso
@@ -1162,6 +1312,14 @@ export function render(radice, stato, dispatch, opzioni = {}) {
   } else if (consegnaIniziale && !appenaIniziata(p)) {
     consegnaIniziale = false;
   }
+
+  const ioOra = giocatoreDa(p, mio);
+  const stessa = vistaPrima && vistaPrima.codice === p.codice;
+  if (stessa && vistaPrima.fase !== 'finePartita' && p.fase === 'finePartita') appenaFinita = true;
+  else if (p.fase !== 'finePartita') appenaFinita = false;
+  if (stessa && !vistaPrima.fallito && ioOra && ioOra.fallito) appenaFallito = true;
+  else if (!ioOra || !ioOra.fallito) appenaFallito = false;
+  vistaPrima = { codice: p.codice, fase: p.fase, fallito: !!(ioOra && ioOra.fallito) };
 
   disegnaTurno(p, mio);
   spostaFocusDaBloccato(radice);

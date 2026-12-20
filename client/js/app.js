@@ -34,7 +34,7 @@ export const AZIONI_GIOCO = Object.freeze([
 export const MESSAGGI_PROTOCOLLO = Object.freeze([
   'creaStanza', 'entraStanza', 'avviaPartita', 'riconnetti', 'esciStanza',
   'chiudiStanza', 'cacciaGiocatore', 'cediAdmin', 'lasciaAdmin', 'impostaRegole', 'prendoTempo',
-  'tempoScambio',
+  'tempoScambio', 'rivincita',
 ]);
 
 /** Dove il browser ricorda la chiave del link da admin. */
@@ -79,20 +79,23 @@ function chiaveLog(ev) {
 
 /**
  * Unisce la cronaca già nota con quella di un nuovo `stato`. Negli
- * aggiornamenti il server manda solo gli ultimi eventi (il log completo
- * arriva all'ingresso e alla riconnessione): qui si ritrova il punto di
- * contatto e si accodano i soli eventi nuovi, così la cronaca e la classifica
- * finale vedono tutta la partita.
+ * aggiornamenti il server manda solo gli eventi nuovi (`logSoloNuovi`): si
+ * accodano così come sono. La cronaca completa (ingresso e riconnessione) o la
+ * sua coda (`riconnetti` ripetuto) si ricuciono invece ritrovando il punto di
+ * contatto, senza doppioni. Così la cronaca e la classifica finale vedono
+ * tutta la partita.
  *
  * @param {object[]|undefined} precedente  log dello stato che avevamo
  * @param {object[]|undefined} nuovo       log dello stato appena ricevuto
+ * @param {boolean} [soloNuovi]            `nuovo` contiene solo eventi mai ricevuti (`stato.logSoloNuovi`)
  * @returns {object[]}
  */
-export function unisciLog(precedente, nuovo) {
+export function unisciLog(precedente, nuovo, soloNuovi = false) {
   const prima = Array.isArray(precedente) ? precedente : [];
   const dopo = Array.isArray(nuovo) ? nuovo : [];
   if (prima.length === 0) return dopo;
   if (dopo.length === 0) return prima;
+  if (soloNuovi) return [...prima, ...dopo].slice(-MAX_LOG);
   const ultima = chiaveLog(prima[prima.length - 1]);
   let contatto = -1;
   for (let i = dopo.length - 1; i >= 0; i -= 1) {
@@ -436,11 +439,15 @@ export function toastPerEvento(evento, partita, mioId) {
     case 'ordineDeciso':
       return { testo: suDiMe ? 'Hai fatto il punteggio più alto: cominci tu!' : testo, livello: 'successo', durata: 7000 };
     case 'turno':
-      return d.giocatoreId === mioId || (d.giocatoreId === undefined && suDiMe)
-        ? { testo: 'Tocca a te: lancia i dadi!', livello: 'successo' }
-        : null;
+      // «Tocca a te» lo dicono già tabellone, pannello, titolo della scheda e
+      // suono: il messaggio a comparsa era la quinta volta.
+      return null;
     case 'giocatoreEntrato':
-      return suDiMe ? null : { testo: testo || `${d.nome || 'Un giocatore'} è entrato nella stanza`, livello: 'info' };
+      // Chi entra compare nell'elenco della sala d'attesa (che lo annuncia
+      // anche agli screen reader): il messaggio copriva il titolo della sala.
+      return null;
+    case 'rivincita':
+      return { testo: testo || 'Rivincita: si torna in sala d’attesa', livello: 'successo', durata: 6000 };
     case 'giocatoreUscito':
       return { testo: testo || `${nome(d.giocatoreId)} è uscito dalla stanza`, livello: 'info' };
     case 'connessione':
@@ -456,7 +463,11 @@ export function toastPerEvento(evento, partita, mioId) {
     case 'acquisto':
       // All'asta lo dice già "Asta chiusa: … va a …".
       return d.tramite === 'asta' ? null : { testo, livello: 'info' };
-    case 'astaInizio':
+    case 'astaInizio': {
+      // A chi partecipa si apre la finestra dell'asta, che dice già tutto.
+      const io = partita?.giocatori?.find((g) => g.id === mioId);
+      return io && !io.fallito && d.esclusoId !== mioId ? null : { testo, livello: 'info' };
+    }
     case 'astaFine':
     case 'scambioAccettato':
       return { testo, livello: 'info' };
@@ -487,20 +498,19 @@ export function toastPerEvento(evento, partita, mioId) {
     case 'turnoSaltato':
       return suDiMe && d.motivo === 'inattivo' ? { testo, livello: 'avviso', durata: 6000 } : null;
     case 'admin':
-      return suDiMe ? { testo: 'Sei l\'admin di questa stanza', livello: 'successo' } : null;
+      return suDiMe ? { testo: 'Ora amministri tu questa stanza', livello: 'successo' } : null;
     case 'host':
-      // L'host di prima è scollegato da 45 secondi: il ruolo è passato.
+      // Chi guidava la stanza è scollegato da 45 secondi: il ruolo è passato.
       return suDiMe
-        ? { testo: 'Ora sei tu l\'host della stanza: puoi togliere un giocatore o chiuderla da «Gestisci la stanza».', livello: 'successo', durata: 7000 }
+        ? { testo: 'Ora la stanza la guidi tu: puoi togliere un giocatore o chiuderla da «Gestisci la stanza».', livello: 'successo', durata: 7000 }
         : null;
     case 'abbandono':
       // L'abbandono voluto lo dice già il messaggio sui beni; quello d'ufficio
       // (assente da troppo, debito non saldato in tempo) va spiegato.
       return d.motivo === 'assente' || d.motivo === 'debito' ? { testo, livello: 'avviso', durata: 6000 } : null;
     case 'scambioProposto':
-      return d.scambio?.aId === mioId
-        ? { testo: `${nome(d.scambio.daId)} ti propone uno scambio`, livello: 'avviso', durata: 6000 }
-        : null;
+      // A chi la riceve la proposta compare già, per intero, nel pannello del turno.
+      return null;
     case 'tempoScambio':
       // Lo vede chi ha fatto la proposta: il conto alla rovescia si è allungato.
       return partita && partita.scambio && partita.scambio.daId === mioId && d.scambioId === partita.scambio.id
@@ -509,17 +519,17 @@ export function toastPerEvento(evento, partita, mioId) {
     case 'scambioRifiutato':
       return d.scambio && (d.scambio.daId === mioId || d.scambio.aId === mioId) ? { testo, livello: 'info' } : null;
     case 'debito':
-      return suDiMe
-        ? { testo: testo || `Devi pagare ${formattaEuro(d.importo)}: vendi, ipoteca o scambia per raccogliere i soldi`, livello: 'errore', durata: 7000 }
-        : { testo, livello: 'avviso' };
+      // A chi deve pagare si apre la finestra «Devi saldare un debito», che
+      // dice già tutto: una notifica sopra ne coprirebbe il titolo.
+      return suDiMe ? null : { testo, livello: 'avviso' };
     case 'bancarotta':
-      return { testo, livello: 'errore', durata: 7000 };
+      // A chi fallisce lo dice la finestra «Sei in bancarotta», in seconda
+      // persona; agli altri la notifica.
+      return suDiMe ? null : { testo, livello: 'errore', durata: 7000 };
     case 'finePartita':
-      return {
-        testo: d.vincitoreId === mioId ? 'Hai vinto la partita! 🎉' : testo || `${nome(d.vincitoreId)} vince la partita`,
-        livello: 'successo',
-        durata: 10000,
-      };
+      // Lo dicono già il centro del tabellone, i coriandoli e la classifica
+      // che si apre subito dopo: una notifica ne coprirebbe il titolo.
+      return null;
     default:
       return null;
   }
@@ -846,7 +856,12 @@ async function avvia() {
         const nuova = msg.stato;
         if (!nuova || !s.io) return; // non siamo (più) in una stanza
         if (nuova.codice && nuova.codice !== s.io.codice) return;
-        const stessa = Boolean(s.partita) && s.partita.codice === nuova.codice;
+        // `avvio` è la «vita» della stanza sul server: cambia quando il server
+        // riparte dal salvataggio (lo stato può tornare a una versione più
+        // bassa di quella che abbiamo) e a ogni rivincita. Se è cambiato lo
+        // stato si prende così com'è: niente confronto di versione, e la
+        // cronaca è quella nuova.
+        const stessa = Boolean(s.partita) && s.partita.codice === nuova.codice && s.partita.avvio === nuova.avvio;
         if (stessa && nuova.versione < s.partita.versione) return;
         // I tempi arrivano come "millisecondi da adesso": qui diventano un'ora
         // di questo browser, che le finestre usano per il conto alla rovescia.
@@ -857,8 +872,8 @@ async function avvia() {
           nuova.chiusuraAlle = adesso + nuova.chiusuraTraMs;
           nuova.chiusuraDurataMs = Math.max(nuova.chiusuraTraMs, s.partita?.chiusuraDurataMs || 0);
         }
-        // Negli aggiornamenti il log è accorciato: lo si ricuce con quello noto.
-        const partita = stessa ? { ...nuova, log: unisciLog(s.partita.log, nuova.log) } : nuova;
+        // Negli aggiornamenti il log porta solo gli eventi nuovi: si accodano a quelli noti.
+        const partita = stessa ? { ...nuova, log: unisciLog(s.partita.log, nuova.log, nuova.logSoloNuovi === true) } : nuova;
         const parziale = { partita };
         if (s.lobby.inAttesa || s.lobby.ripresa) parziale.lobby = { ...s.lobby, inAttesa: false, ripresa: false };
         store.setState(parziale);
@@ -1145,10 +1160,12 @@ async function avvia() {
     const voluto = [fermata || '', vista === 'fine' ? 'fine' : '', offriRipresa ? 'ripresa' : '', comando ? (sonoAdmin ? 'admin' : 'host') : '', regole ? 'regole' : ''].join('|');
     if (el.barraAzioni.dataset.contenuto !== voluto) {
       el.barraAzioni.dataset.contenuto = voluto;
-      const pulsanteBarra = (testo, onclick) => {
+      // L'oro è dell'azione principale del turno: nella barra lo prendono solo
+      // i pulsanti che sbloccano qualcosa (riconnettersi, nuova partita).
+      const pulsanteBarra = (testo, onclick, { primario = false } = {}) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'pulsante pulsante--primario pulsante--piccolo';
+        b.className = `pulsante${primario ? ' pulsante--primario' : ''} pulsante--piccolo`;
         b.textContent = testo;
         b.addEventListener('click', onclick);
         return b;
@@ -1159,7 +1176,7 @@ async function avvia() {
           fermata = null;
           conn?.riprovaOra();
           pianificaRender();
-        }));
+        }, { primario: true }));
       }
       if (comando) {
         nodi.push(pulsanteBarra(sonoAdmin ? 'Admin' : 'Gestisci la stanza', () => {
@@ -1174,7 +1191,7 @@ async function avvia() {
           if (typeof dialoghi?.apri === 'function') dialoghi.apri('regole', { stato: ora, mioId: ora.io?.giocatoreId }, dispatch);
         }));
       }
-      if (vista === 'fine') nodi.push(pulsanteBarra('Nuova partita', () => dispatch({ tipo: 'ui:nuovaPartita' })));
+      if (vista === 'fine') nodi.push(pulsanteBarra('Nuova partita', () => dispatch({ tipo: 'ui:nuovaPartita' }), { primario: true }));
       if (offriRipresa) {
         nodi.push(pulsanteBarra(`Riprendi la partita ${ripresaPossibile.codice}`, () => {
           const io = ripresaPossibile;
@@ -1183,7 +1200,7 @@ async function avvia() {
           daRiprendere = io;
           aggiornaLobby({ ripresa: true });
           invia({ tipo: 'riconnetti', codice: io.codice, token: io.token, rif: 'riconnetti' });
-        }));
+        }, { primario: true }));
       }
       el.barraAzioni.replaceChildren(...nodi);
     }

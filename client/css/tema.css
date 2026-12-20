@@ -24,8 +24,9 @@ h1, h2, h3,
   letter-spacing: -0.01em;
 }
 
+/* Quasi opaca: la sfocatura dello sfondo (backdrop-filter) non c'è più. */
 .barra {
-  background: color-mix(in srgb, #072a22 82%, transparent);
+  background: color-mix(in srgb, #072a22 96%, transparent);
   border-bottom: 1px solid rgb(247 240 220 / 0.14);
 }
 .barra__marchio {
@@ -46,9 +47,11 @@ h1, h2, h3,
   box-shadow: 0 2px 0 rgb(0 0 0 / 0.28);
   cursor: pointer;
 }
-.pulsante:hover:not(:disabled),
-.btn:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: rgb(247 240 220 / 0.14);
+@media (hover: hover) {
+  .pulsante:hover:not(:disabled),
+  .btn:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: rgb(247 240 220 / 0.14);
+  }
 }
 .pulsante:active:not(:disabled),
 .btn:active:not([aria-disabled="true"]):not(:disabled) {
@@ -72,11 +75,13 @@ h1, h2, h3,
   letter-spacing: 0.01em;
   box-shadow: 0 3px 0 var(--ottone-scuro), 0 8px 18px rgb(0 0 0 / 0.3);
 }
-.pulsante--primario:hover:not(:disabled),
-.btn--primario:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: linear-gradient(#ffdc82, #f3c458);
-  border-color: #f3c458;
-  filter: none;
+@media (hover: hover) {
+  .pulsante--primario:hover:not(:disabled),
+  .btn--primario:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: linear-gradient(#ffdc82, #f3c458);
+    border-color: #f3c458;
+    filter: none;
+  }
 }
 .pulsante--primario:active:not(:disabled),
 .btn--primario:active:not([aria-disabled="true"]):not(:disabled) {
@@ -95,17 +100,49 @@ h1, h2, h3,
   color: #fff;
   box-shadow: 0 3px 0 #7d0a1c;
 }
-.btn--pericolo:hover:not([aria-disabled="true"]):not(:disabled) {
-  background: #dd1f3d;
+@media (hover: hover) {
+  .btn--pericolo:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: #dd1f3d;
+  }
 }
 
+/* In sordina (Chiudi, Nascondi, Annulla, Abbandona): solo testo. Senza queste
+   righe il gettone qui sopra gli ridava bordo, fondo e ombra. */
+.btn.btn--quieto {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--colore-testo-tenue);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .btn.btn--quieto:hover:not([aria-disabled="true"]):not(:disabled) {
+    background: rgb(247 240 220 / 0.1);
+    color: var(--colore-testo);
+  }
+}
+.btn.btn--quieto:active:not([aria-disabled="true"]):not(:disabled) {
+  box-shadow: none;
+  transform: translateY(1px);
+}
+
+/* Azione che adesso non si può fare: resta leggibile ma sta indietro. */
+.btn[aria-disabled="true"]:not(.btn--primario) {
+  border-color: rgb(247 240 220 / 0.14);
+  background: transparent;
+}
+
+/* Contrasti sul feltro, nel punto più chiaro (in alto, dove arriva la luce del
+   tavolo): il bordo del campo sta ad almeno 3:1 sia con la scheda sia con
+   l'interno del campo, il segnaposto ad almeno 4,5:1 con l'interno. */
 .campo__input {
-  border-color: rgb(247 240 220 / 0.3);
+  border-color: rgb(247 240 220 / 0.6);
   background: rgb(0 0 0 / 0.22);
   color: var(--avorio);
 }
 .campo__input::placeholder {
-  color: rgb(247 240 220 / 0.4);
+  color: #a3bab0;
+  opacity: 1;
 }
 
 .scheda {
@@ -116,9 +153,8 @@ h1, h2, h3,
 
 /* --- Ingresso e sala d'attesa -------------------------------------------- */
 
-.lobby__intestazione {
-  padding: var(--spazio-6) 0 var(--spazio-6);
-}
+/* I margini dell'intestazione stanno in base.css (bassi: nome e azione
+   principale devono restare nella prima schermata). */
 .lobby__titolo {
   font-weight: 700;
   line-height: 1;
@@ -131,7 +167,7 @@ h1, h2, h3,
   display: block;
   width: min(22rem, 70%);
   height: 0.75rem;
-  margin: var(--spazio-5) auto 0;
+  margin: var(--spazio-3) auto 0;
   border: 2px solid #08241d;
   border-radius: 3px;
   background: linear-gradient(90deg,
@@ -261,53 +297,83 @@ h1, h2, h3,
 /* Solo colore e spessore dei bordi: la regola `border:` completa cancellava
    i colori di livello di base.css (errori, avvisi e successi erano uguali). */
 .toast {
+  --livello: var(--colore-info);
   background: #072a22;
-  border-width: 1px 1px 1px 5px;
-  border-style: solid;
-  border-color: rgb(247 240 220 / 0.18);
-  border-left-color: var(--colore-info);
+  border: 1px solid color-mix(in srgb, var(--livello) 40%, transparent);
 }
-.toast--successo { border-left-color: var(--colore-successo); }
-.toast--avviso   { border-left-color: var(--colore-avviso); }
+/* Il livello lo dice un punto colorato davanti al testo (e il bordo tutto
+   intorno), non più una striscia a sinistra: quella resta ai giocatori. */
+.toast::before {
+  content: "";
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--livello);
+}
+.toast--successo { --livello: var(--colore-successo); }
+.toast--avviso   { --livello: var(--colore-avviso); }
 .toast--errore {
+  --livello: var(--colore-errore);
   border-color: rgb(255 163 152 / 0.45);
-  border-left-color: var(--colore-errore);
   background: #3a1f1c;
 }
 
 /* --- Dadi sopra il titolo (ingresso): si toccano e si lanciano ----------- */
 
+/* Dadi piccoli: con il titolo non devono spingere il nome e il pulsante sotto
+   la piega. Tutte le misure sono multipli di --u (il lato del dado è 0,78 u),
+   più piccola sul telefono. */
 .eroe {
   display: grid;
   justify-items: center;
-  margin-bottom: var(--spazio-4);
+  margin-bottom: var(--spazio-2);
 }
 .eroe-dadi {
-  --u: 4.25rem;
+  --u: 3.5rem;
   --tab-via: var(--ceralacca);
+  position: relative;
   display: flex;
   justify-content: center;
-  gap: 2.25rem;
-  height: 7rem;
+  gap: calc(var(--u) * 0.5);
+  height: calc(var(--u) * 1.55);
   margin: 0;
-  padding: 0.75rem 1.75rem;
+  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.4);
   border: 0;
   border-radius: var(--raggio-m);
   background: none;
   color: inherit;
   font: inherit;
-  perspective: 38rem;
+  perspective: calc(var(--u) * 9);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 40rem) {
+  .eroe-dadi { --u: 2.75rem; }
 }
 .eroe-dadi:focus-visible {
   outline: 3px solid var(--colore-focus);
   outline-offset: 2px;
 }
+/* L'ombra sta ferma sul tavolo, sotto i due dadi: una sola sfumatura disegnata
+   una volta. Prima era un filtro (drop-shadow) sul dado che gira, da
+   ricalcolare a ogni fotogramma. Non ruota e non salta con i dadi. */
+.eroe-dadi::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--u) * 0.04);
+  width: calc(var(--u) * 2.33);
+  height: calc(var(--u) * 0.26);
+  translate: -50% 0;
+  background:
+    radial-gradient(closest-side, rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.22) 55%, transparent) left center / calc(var(--u) * 1.05) 100% no-repeat,
+    radial-gradient(closest-side, rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.22) 55%, transparent) right center / calc(var(--u) * 1.05) 100% no-repeat;
+  pointer-events: none;
+}
 .eroe-dadi .dado {
   transform: none;
-  filter: drop-shadow(0 1.1rem 0.9rem rgb(0 0 0 / 0.45));
   transition: translate 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .eroe-dadi .dado::after {
@@ -336,11 +402,12 @@ h1, h2, h3,
   from { transform: rotateX(-24deg) rotateY(0deg) rotateZ(8deg); }
   to   { transform: rotateX(-24deg) rotateY(360deg) rotateZ(8deg); }
 }
+/* Il salto è in proporzione al dado: con i dadi piccoli resta sotto la barra. */
 @keyframes eroe-salto {
   0%   { translate: 0 0; }
-  35%  { translate: 0 -2.6rem; }
+  35%  { translate: 0 calc(var(--u) * -0.6); }
   70%  { translate: 0 0; }
-  82%  { translate: 0 -0.45rem; }
+  82%  { translate: 0 calc(var(--u) * -0.1); }
   100% { translate: 0 0; }
 }
 .eroe__esito {
@@ -379,16 +446,18 @@ h1, h2, h3,
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -40%;
+  left: 0;
   width: 30%;
   background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.55), transparent);
-  transform: skewX(-18deg);
+  /* Si sposta con transform (prima con `left`, che rifaceva il layout a ogni
+     fotogramma): le percentuali sono sulla larghezza del riflesso stesso. */
+  transform: translateX(-140%) skewX(-18deg);
   animation: riflesso 3.6s ease-in-out infinite;
   pointer-events: none;
 }
 @keyframes riflesso {
-  0%, 62% { left: -40%; }
-  100%    { left: 130%; }
+  0%, 62% { transform: translateX(-140%) skewX(-18deg); }
+  100%    { transform: translateX(440%) skewX(-18deg); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pn-turno .btn--primario::after { display: none; }
@@ -416,6 +485,4 @@ body:has(#pannelli.pannelli-pronti:not([hidden])) #toast {
   from { opacity: 0; transform: translateY(-12px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.toast--uscita {
-  transform: translateY(-8px);
-}
+

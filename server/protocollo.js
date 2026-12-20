@@ -45,8 +45,10 @@ const LIMITI = Object.freeze({
   // Connessioni WebSocket contemporanee in tutto (200 stanze × 6 giocatori
   // sarebbero 1200: 600 bastano e avanzano, e fermano chi ha molti indirizzi).
   MAX_CONNESSIONI: 600,
-  // Eventi di log inclusi in ogni `stato` di aggiornamento; il log completo
-  // (fino a LOG_MAX) arriva solo con `entrato`/`riconnetti`.
+  // Negli `stato` di aggiornamento viaggiano solo gli eventi nuovi; la cronaca
+  // completa (fino a LOG_MAX) arriva a chi entra o rientra. LOG_BREVE è la
+  // coda mandata a chi chiede di nuovo lo stato su un socket che l'ha già avuto
+  // (`riconnetti` ripetuto).
   LOG_BREVE: 30,
 });
 
@@ -100,6 +102,7 @@ const MESSAGGI_CLIENT = Object.freeze([
   'impostaRegole',
   'prendoTempo',
   'tempoScambio',
+  'rivincita',
 ]);
 
 const MESSAGGI_SERVER = Object.freeze([
@@ -363,6 +366,11 @@ const VALIDATORI = {
       return rifiuta('MESSAGGIO_NON_VALIDO', 'Indica la proposta di scambio (scambioId)', { campo: 'scambioId' });
     }
     return { ok: true, messaggio: { tipo: 'tempoScambio', scambioId: m.scambioId } };
+  },
+
+  rivincita() {
+    // Nessun campo: chi la chiede e in quale stanza lo dice il socket.
+    return { ok: true, messaggio: { tipo: 'rivincita' } };
   },
 
   cediAdmin(m) {

@@ -18,6 +18,15 @@
  * all'asta, debitore) non lo fa entro TEMPI.INATTIVITA_*, il server fa avanzare
  * la partita per lui, con un preavviso 30 secondi prima. Uno scambio senza
  * risposta scade dopo TEMPI.SCAMBIO_MS.
+ *
+ * A partita finita la stanza si chiude da sola dopo TEMPI.FINE_PARTITA_MS, a
+ * meno che un giocatore collegato chieda la rivincita (`rivincita`): allora
+ * torna in sala d'attesa con chi è ancora collegato.
+ *
+ * Cronaca verso i client: chi entra o rientra la riceve intera, gli altri a
+ * ogni aggiornamento solo gli eventi nuovi (`stanza.logDiffuso` ricorda fin
+ * dove si è arrivati). `stanza.avvio` distingue le «vite» della stanza in
+ * memoria: cambia al riavvio del server e a ogni rivincita.
  */
 
 const crypto = require('node:crypto');
@@ -221,6 +230,8 @@ function crea({ ora = Date.now, random = casualeSicuro, ip = null } = {}) {
     giocatori: new Map(),
     timer: new Map(),
     stato: null,
+    avvio: generaId(),
+    logDiffuso: [],
   };
   sincronizzaLobby(stanza, [], t);
   registro.set(stanza.codice, stanza);
@@ -472,6 +483,70 @@ function messaggioFine(stanza) {
   const stato = stanza.stato;
   const vincitore = stato && stato.vincitoreId ? stato.giocatori.find((g) => g.id === stato.vincitoreId) : null;
   return `La partita è finita${vincitore ? `: ha vinto ${vincitore.nome}` : ''}. La stanza è stata chiusa.`;
+}
+
+/**
+ * Rivincita: a partita finita un giocatore ancora collegato (anche chi ha
+ * fatto bancarotta) riporta la stanza in sala d'attesa invece di lasciarla
+ * chiudere. Restano il codice, i giocatori collegati con nome, colore, id e
+ * token, l'host (se c'è ancora, altrimenti l'admin o il primo rimasto) e le
+ * regole scelte; chi è scollegato esce dalla stanza. Denaro, proprietà e mazzi
+ * tornano quelli di una stanza nuova e la cronaca riparte dall'evento
+ * `rivincita`. Poi l'host avvia come sempre.
+ * @returns {{eventi: object[]} | {errore: object}}
+ */
+function rivincita(stanza, giocatoreId, { ora = Date.now } = {}) {
+  if (!stanza || stanza.chiusa) return errore('STANZA_INESISTENTE');
+  const chi = stanza.giocatori.get(giocatoreId);
+  if (!chi || !chi.connesso) return errore('NON_IN_STANZA');
+  const precedente = stanza.stato;
+  if (precedente.fase !== 'finePartita') {
+    const e = errore('FASE_ERRATA', { fase: precedente.fase });
+    e.errore.messaggio = 'La rivincita si può chiedere solo a partita finita';
+    return e;
+  }
+  const t = ora();
+  // Via il timer di chiusura (e quelli rimasti dalla partita finita).
+  annullaTimer(stanza);
+  for (const g of [...stanza.giocatori.values()]) {
+    if (!g.connesso) stanza.giocatori.delete(g.id);
+  }
+  if (!stanza.giocatori.has(stanza.adminId)) stanza.adminId = null;
+  if (!stanza.giocatori.has(stanza.hostId)) {
+    stanza.hostId = stanza.adminId || stanza.giocatori.values().next().value.id;
+  }
+  stanza.finitaIl = null;
+  stanza.vuotaDal = null;
+  stanza.inattivita = null;
+  stanza.saltiInattivita = 0;
+  stanza.decisione = null;
+  stanza.scambioInAttesa = null;
+  stanza.scambioIniziatoIl = null;
+  stanza.scambioScadeIl = null;
+
+  const eventi = [evento('rivincita', giocatoreId, `${chi.nome} propone la rivincita: si torna in sala d'attesa`, { giocatoreId }, t)];
+  const nuovo = motore.creaStatoLobby({
+    codice: stanza.codice,
+    hostId: stanza.hostId,
+    giocatori: [...stanza.giocatori.values()],
+    ora: () => t,
+  });
+  nuovo.creataIl = stanza.creataIl;
+  // Le regole della partita appena finita restano scelte: se una partita
+  // salvata da una versione vecchia ne ha di non più valide, l'host le riscrive.
+  const scelte = REGOLE.normalizza(precedente.regole);
+  if (!scelte.errore) {
+    nuovo.regole = scelte.regole;
+    nuovo.regoleImpostate = true;
+  }
+  nuovo.versione = precedente.versione + 1;
+  nuovo.log = eventi.slice();
+  stanza.stato = nuovo;
+  stanza.aggiornataIl = t;
+  // Una vita nuova della stanza: i client buttano la cronaca della partita finita.
+  stanza.avvio = generaId();
+  stanza.logDiffuso = [];
+  return { eventi };
 }
 
 function sorvegliaAssenti(stanza, { ora, random }) {
@@ -939,14 +1014,50 @@ function applica(stanza, giocatoreId, azione, { random = casualeSicuro, ora = Da
   return { eventi: Array.isArray(esito.eventi) ? esito.eventi : [] };
 }
 
+/** Due voci di cronaca sono lo stesso evento? (dopo una copia dello stato gli oggetti cambiano) */
+function stessoEvento(a, b) {
+  return a === b || (Boolean(a) && Boolean(b)
+    && a.t === b.t && a.tipo === b.tipo && a.giocatoreId === b.giocatoreId && a.testo === b.testo);
+}
+
 /**
- * Lo stato come va inviato ai client (senza mazzi, con i tempi che restano). Di norma il log è
- * accorciato agli ultimi LOG_BREVE eventi; con `completo: true` (ingresso e
- * riconnessione) arriva tutto, così il client ricostruisce la cronaca.
+ * Gli eventi in coda a `log` che non c'erano in `diffuso` (la cronaca
+ * all'ultima diffusione). La cronaca cresce solo in coda e oltre LOG_MAX perde
+ * i più vecchi: `log` è quindi `diffuso` senza i suoi primi `persi` eventi, più
+ * quelli nuovi. Si cerca il `persi` più piccolo per cui la parte comune
+ * coincide: confrontare tutta la parte comune, e non solo l'ultimo evento,
+ * tiene distinti due eventi identici nello stesso millisecondo.
+ * Ritorna null se le due cronache non combaciano da nessuna parte.
  */
-function statoPerClient(stanza, { completo = false, ora = Date.now } = {}) {
+function eventiNuovi(diffuso, log) {
+  const prima = Array.isArray(diffuso) ? diffuso : [];
+  if (prima.length === 0) return log.slice();
+  for (let persi = 0; persi < prima.length; persi += 1) {
+    const comuni = prima.length - persi;
+    if (comuni > log.length) continue;
+    let i = comuni - 1;
+    while (i >= 0 && stessoEvento(prima[persi + i], log[i])) i -= 1;
+    if (i < 0) return log.slice(comuni);
+  }
+  return null;
+}
+
+/**
+ * Lo stato come va inviato ai client (senza mazzi, con i tempi che restano e
+ * con `avvio`, la «vita» della stanza). La cronaca (`log`) viaggia in tre forme:
+ *   - di norma solo gli eventi non ancora diffusi, con `logSoloNuovi: true`:
+ *     il client li accoda a quelli che ha (a ogni azione non riparte niente
+ *     di già spedito);
+ *   - `completo: true` (ingresso e riconnessione): tutta, fino a LOG_MAX;
+ *   - `coda: true`: gli ultimi LOG_BREVE eventi, per chi la cronaca l'ha già
+ *     avuta su questo socket e richiede lo stato; il client la ricuce con la sua.
+ * Se la cronaca non combacia più con quella diffusa (non dovrebbe succedere)
+ * si ripiega sulla coda, che il client sa ricucire senza doppioni.
+ */
+function statoPerClient(stanza, { completo = false, coda = false, ora = Date.now } = {}) {
   const stato = motore.statoPubblico(stanza.stato);
   stato.adminId = stanza.adminId || null;
+  stato.avvio = stanza.avvio || null;
   // Tempo che resta, in millisecondi dall'invio (gli orologi dei client non
   // sono quello del server): `scadenza` per chi deve giocare, `chiusuraTraMs`
   // per la stanza a partita finita.
@@ -967,30 +1078,50 @@ function statoPerClient(stanza, { completo = false, ora = Date.now } = {}) {
   if (stato.fase === 'finePartita' && stanza.finitaIl) {
     stato.chiusuraTraMs = resta(stanza.finitaIl + TEMPI.FINE_PARTITA_MS, TEMPI.FINE_PARTITA_MS);
   }
-  if (!completo && Array.isArray(stato.log) && stato.log.length > P.LIMITI.LOG_BREVE) {
+  if (completo || !Array.isArray(stato.log)) return stato;
+  const nuovi = coda ? null : eventiNuovi(stanza.logDiffuso, stato.log);
+  if (nuovi) {
+    stato.log = nuovi;
+    stato.logSoloNuovi = true;
+  } else {
     stato.log = stato.log.slice(-P.LIMITI.LOG_BREVE);
   }
   return stato;
 }
 
-/** Invia un messaggio (oggetto) a tutti i socket aperti della stanza. */
-function broadcast(stanza, messaggio) {
+/** Invia un messaggio (oggetto) a tutti i socket aperti della stanza, meno quelli in `tranne`. */
+function broadcast(stanza, messaggio, tranne = []) {
   const testo = typeof messaggio === 'string' ? messaggio : JSON.stringify(messaggio);
   for (const g of stanza.giocatori.values()) {
     const s = g.socket;
-    if (s && s.readyState === 1 /* OPEN */) {
+    if (s && s.readyState === 1 /* OPEN */ && !tranne.includes(s)) {
       try { s.send(testo); } catch { /* il socket verrà chiuso dall'handler di errore */ }
     }
   }
 }
 
-/** Invia prima gli eventi, poi lo stato (INTERFACCE.md §3.1). */
-function diffondiAggiornamento(stanza, eventi) {
+/**
+ * Invia prima gli eventi, poi lo stato (INTERFACCE.md §3.1). Lo stato porta
+ * solo gli eventi di cronaca nuovi dall'ultima diffusione. Due eccezioni, per
+ * chi sta entrando o rientrando:
+ *   - `completoPer`: a questo socket lo stato va con la cronaca completa
+ *     (non ha ancora niente da cui partire);
+ *   - `giaAggiornato`: questo socket lo stato completo l'ha appena ricevuto,
+ *     gli arrivano solo gli eventi (niente doppione).
+ */
+function diffondiAggiornamento(stanza, eventi, { completoPer = null, giaAggiornato = null } = {}) {
   const stato = statoPerClient(stanza);
+  // Da qui questi eventi risultano consegnati. Si tiene una copia dell'elenco:
+  // vale anche se un giorno qualcuno accodasse al log senza ricrearlo.
+  stanza.logDiffuso = Array.isArray(stanza.stato.log) ? stanza.stato.log.slice() : [];
   for (const ev of eventi || []) {
     broadcast(stanza, { tipo: 'evento', versione: stato.versione, evento: ev });
   }
-  broadcast(stanza, { tipo: 'stato', versione: stato.versione, stato });
+  broadcast(stanza, { tipo: 'stato', versione: stato.versione, stato }, [completoPer, giaAggiornato]);
+  if (completoPer && completoPer.readyState === 1 /* OPEN */) {
+    const intero = statoPerClient(stanza, { completo: true });
+    try { completoPer.send(JSON.stringify({ tipo: 'stato', versione: intero.versione, stato: intero })); } catch { /* come in broadcast */ }
+  }
 }
 
 /**
@@ -1285,6 +1416,11 @@ function importa(elenco, { ora = Date.now } = {}) {
       giocatori,
       timer: new Map(),
       stato,
+      // Una vita nuova: i client che avevano in memoria lo stato di prima del
+      // riavvio (magari con una versione più alta) ripartono da questo.
+      avvio: generaId(),
+      // Nessuno è collegato: la cronaca intera la riceve chi rientra.
+      logDiffuso: Array.isArray(stato.log) ? stato.log.slice() : [],
     });
     n += 1;
   }
@@ -1323,6 +1459,7 @@ module.exports = {
   esci,
   disconnetti,
   avvia,
+  rivincita,
   applica,
   statoPerClient,
   broadcast,

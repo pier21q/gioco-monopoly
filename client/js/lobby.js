@@ -4,12 +4,17 @@
  * Schermata iniziale montata in #lobby (INTERFACCE.md §4.7). Tre viste:
  *
  *   - "ripresa"  : è in corso la riconnessione con il token salvato;
- *   - "ingresso" : nessuna stanza → scelta di nome e colore, poi "Crea una
- *                  stanza" oppure "Entra con codice" (codice precompilato dal
- *                  parametro ?stanza= dell'URL);
- *   - "sala"     : stanza in fase `lobby` → codice grande, link da copiare o
- *                  condividere, elenco dei giocatori, "Avvia partita" (solo
- *                  host, con almeno 2 giocatori connessi) ed "Esci".
+ *   - "ingresso" : nessuna stanza → in cima una scheda sola con il nome e
+ *                  l'azione principale ("Crea una stanza", oppure "Entra nella
+ *                  stanza" se l'URL ha ?stanza=CODICE); sotto il colore della
+ *                  pedina e l'altra possibilità (entrare con un codice, o
+ *                  creare una stanza nuova);
+ *   - "sala"     : stanza in fase `lobby` → in cima lo stato in chiaro (chi si
+ *                  aspetta, quanti siete), poi codice e link (grandi per chi
+ *                  guida la stanza e deve invitare, su una riga per gli altri
+ *                  e a stanza piena), elenco dei giocatori, regole, "Scegli le
+ *                  regole e avvia" (solo chi guida la stanza, con almeno 2
+ *                  giocatori connessi) ed "Esci".
  *
  * Il modulo non tiene stato di gioco: riceve lo StatoClient dallo store e
  * comunica le intenzioni dell'utente con `dispatch`. `render` è idempotente:
@@ -48,6 +53,8 @@ export const COLORI = Object.freeze([
 
 const MAX_GIOCATORI = 6;
 const MIN_GIOCATORI = 2;
+/** Etichetta accanto a chi guida la stanza (chi l'ha creata): niente parole da sviluppatore. */
+export const ETICHETTA_GUIDA = 'guida la stanza';
 const NOME_MAX = 16;
 const REGEX_CODICE = /^[A-Z0-9]{6}$/;
 
@@ -153,6 +160,10 @@ export function render(radice, stato, dispatch) {
     // va sul titolo nuovo, che gli screen reader annunciano.
     const primoDisegno = !radice.dataset.vista;
     radice.dataset.vista = vista;
+    // Dal secondo disegno in poi il contenuto nuovo entra con una dissolvenza
+    // breve (base.css, `.lobby--entra > *`): il passaggio dall'ingresso alla
+    // sala d'attesa non è più uno scatto. Al primo disegno niente animazione.
+    if (!primoDisegno) radice.classList.add('lobby--entra');
     radice.replaceChildren();
     if (vista === 'ripresa') costruisciRipresa(radice, dispatch);
     else if (vista === 'ingresso') costruisciIngresso(radice, stato, dispatch);
@@ -201,7 +212,7 @@ function costruisciIngresso(radice, stato, dispatch) {
   const campoNome = el('input', {
     id: 'lobby-nome',
     name: 'nome',
-    classe: 'campo__input',
+    classe: 'campo__input campo__input--nome',
     type: 'text',
     autocomplete: 'off',
     maxlength: String(NOME_MAX),
@@ -256,59 +267,83 @@ function costruisciIngresso(radice, stato, dispatch) {
     'data-azione': 'entra',
   }, 'Entra nella stanza');
 
-  const riquadroCrea = el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'lobby-crea-titolo' },
-    el('h2', { id: 'lobby-crea-titolo' }, 'Nuova partita'),
-    el('p', {}, 'Crea una stanza e invita fino a 5 amici con un link.'),
-    pulsanteCrea,
+  const campoDelCodice = el('div', { classe: 'campo' },
+    el('label', { classe: 'campo__etichetta', for: 'lobby-codice' }, 'Codice della stanza'),
+    campoCodice,
+    el('p', { id: 'lobby-codice-aiuto', classe: 'campo__aiuto' },
+      codiceUrl
+        ? 'È quello del link che ti hanno mandato: cambialo solo se è sbagliato.'
+        : '6 caratteri, li trovi nel link che ti hanno mandato.'),
   );
 
-  const riquadroEntra = el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'lobby-entra-titolo' },
-    el('h2', { id: 'lobby-entra-titolo' }, 'Hai un codice?'),
+  // In cima una scheda sola: il nome e la cosa da fare. Con un link d'invito
+  // è "Entra nella stanza" (il codice è già noto: il campo resta a portata di
+  // mano in "Hai un altro codice?"); senza invito è "Crea una stanza".
+  const riquadroPrincipale = el('section', {
+    classe: 'scheda lobby__riquadro lobby__riquadro--principale',
+    'aria-labelledby': 'lobby-tu-titolo',
+  },
+    el('h2', { id: 'lobby-tu-titolo' }, 'Chi sei?'),
     el('div', { classe: 'campo' },
-      el('label', { classe: 'campo__etichetta', for: 'lobby-codice' }, 'Codice della stanza'),
-      campoCodice,
-      el('p', { id: 'lobby-codice-aiuto', classe: 'campo__aiuto' },
-        '6 caratteri, li trovi nel link che ti hanno mandato.'),
+      el('label', { classe: 'campo__etichetta', for: 'lobby-nome' }, 'Il tuo nome'),
+      campoNome,
+      el('p', { id: 'lobby-nome-aiuto', classe: 'campo__aiuto' },
+        `Massimo ${NOME_MAX} caratteri.`),
     ),
-    pulsanteEntra,
+    codiceUrl ? pulsanteEntra : pulsanteCrea,
+    codiceUrl
+      ? el('details', { classe: 'lobby__altro-codice' },
+        el('summary', {}, 'Hai un altro codice?'),
+        campoDelCodice)
+      : el('p', { classe: 'campo__aiuto' }, 'Poi inviti fino a 5 amici con un link.'),
   );
+
+  const riquadroColore = el('div', { classe: 'scheda lobby__riquadro' },
+    el('fieldset', { classe: 'scelta-colore', id: 'lobby-colore', 'aria-describedby': 'lobby-colore-aiuto' },
+      el('legend', {}, 'Colore della pedina ', el('span', { classe: 'campo__aiuto' }, '(facoltativo)')),
+      el('div', { classe: 'scelta-colore__opzioni' }, opzioniColore),
+    ),
+    el('p', { id: 'lobby-colore-aiuto', classe: 'campo__aiuto' },
+      'Se non scegli, o se il colore è già preso, te ne viene assegnato uno libero.'),
+  );
+
+  // L'altra possibilità, sotto: creare una stanza propria per chi è arrivato
+  // con un invito, entrare con un codice per chi è arrivato senza.
+  const riquadroAltro = codiceUrl
+    ? el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'lobby-crea-titolo' },
+      el('h2', { id: 'lobby-crea-titolo' }, 'Nuova partita'),
+      el('p', {}, 'Preferisci cominciarne una tua? Crea una stanza e invita fino a 5 amici con un link.'),
+      pulsanteCrea,
+    )
+    : el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'lobby-entra-titolo' },
+      el('h2', { id: 'lobby-entra-titolo' }, 'Hai un codice?'),
+      campoDelCodice,
+      pulsanteEntra,
+    );
 
   const form = el('form', {
     classe: 'lobby__form',
     novalidate: true,
     'aria-describedby': 'lobby-errore',
   },
-    el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'lobby-tu-titolo' },
-      el('h2', { id: 'lobby-tu-titolo' }, 'Chi sei?'),
-      el('div', { classe: 'campo' },
-        el('label', { classe: 'campo__etichetta', for: 'lobby-nome' }, 'Il tuo nome'),
-        campoNome,
-        el('p', { id: 'lobby-nome-aiuto', classe: 'campo__aiuto' },
-          `Da 1 a ${NOME_MAX} caratteri, diverso da quello degli altri giocatori.`),
-      ),
-      el('fieldset', { classe: 'scelta-colore', id: 'lobby-colore', 'aria-describedby': 'lobby-colore-aiuto' },
-        el('legend', {}, 'Colore della pedina (facoltativo)'),
-        el('div', { classe: 'scelta-colore__opzioni' }, opzioniColore),
-        el('p', { id: 'lobby-colore-aiuto', classe: 'campo__aiuto' },
-          'Se non scegli, o se il colore è già preso, te ne viene assegnato uno libero.'),
-      ),
-    ),
+    riquadroPrincipale,
     zonaErrore,
-    // Con un link d'invito l'ingresso viene prima della creazione.
-    el('div', { classe: 'lobby__colonne' },
-      codiceUrl ? [riquadroEntra, riquadroCrea] : [riquadroCrea, riquadroEntra]),
+    el('div', { classe: 'lobby__colonne' }, riquadroColore, riquadroAltro),
   );
 
-  // Invio del form: il pulsante premuto decide; con Invio dentro il codice si
-  // entra, altrimenti vale l'azione principale (entra se c'è un invito).
+  // Invio del form: decide il pulsante premuto; con Invio dentro il nome vale
+  // l'azione principale (entra se c'è un invito, altrimenti crea).
+  const azionePrincipale = codiceUrl ? 'entra' : 'crea';
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    let azione = e.submitter && e.submitter.dataset.azione;
-    if (!azione) {
-      const dalCodice = document.activeElement === campoCodice;
-      azione = dalCodice || campoCodice.value.trim() ? 'entra' : 'crea';
-    }
-    invia(azione);
+    invia((e.submitter && e.submitter.dataset.azione) || azionePrincipale);
+  });
+  // Invio dentro il codice vuol dire "entra", anche quando il pulsante
+  // principale del modulo è "Crea una stanza".
+  campoCodice.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    invia('entra');
   });
 
   // Gli errori di validazione locale passano dallo store come quelli del
@@ -357,8 +392,8 @@ function costruisciIngresso(radice, stato, dispatch) {
         'Monopoly online'),
       el('p', { classe: 'lobby__sottotitolo' },
         codiceUrl
-          ? `Sei stato invitato nella stanza ${codiceUrl}: scegli nome e colore ed entra.`
-          : 'Compra, scambia e costruisci con i tuoi amici, fino a 6 giocatori, direttamente dal browser.'),
+          ? `Ti hanno invitato nella stanza ${codiceUrl}: scrivi il tuo nome ed entra.`
+          : 'Compra, scambia e costruisci con i tuoi amici, fino a 6 giocatori.'),
     ),
     form,
   );
@@ -392,6 +427,10 @@ function mostraErrore(radice, errore) {
       : campo === 'colore' ? radice.querySelector('input[name="colore"]:checked')
         : null;
   if (bersaglio) {
+    // Con un link d'invito il codice sta dentro "Hai un altro codice?": se
+    // l'errore lo riguarda, il riquadro si apre da solo.
+    const ripiegato = bersaglio.closest('details');
+    if (ripiegato) ripiegato.open = true;
     if (campo !== 'colore') bersaglio.setAttribute('aria-invalid', 'true');
     else radice.querySelector('#lobby-colore')?.setAttribute('aria-invalid', 'true');
     bersaglio.focus();
@@ -423,9 +462,20 @@ function costruisciSala(radice, dispatch) {
 
   const pulsanteCopia = el('button', {
     type: 'button',
+    id: 'sala-copia',
     classe: 'pulsante pulsante--primario',
     onclick: async () => {
       const ok = await copiaTesto(campoLink.value, campoLink);
+      const invito = radice.querySelector('#sala-invito');
+      if (!ok && invito) {
+        // Nella riga compatta il link non si vede: se la copia non riesce si
+        // torna al riquadro intero, così lo si può selezionare a mano.
+        invito.dataset.aperto = '1';
+        mostraInvito(radice, false);
+      } else if (document.activeElement === campoLink) {
+        // La copia di riserva seleziona il campo: il focus torna sul pulsante.
+        pulsanteCopia.focus();
+      }
       dispatch({
         tipo: 'ui:toast',
         testo: ok ? 'Link copiato: incollalo nella chat con i tuoi amici.' : 'Non riesco a copiare: seleziona il link e copialo a mano.',
@@ -462,7 +512,7 @@ function costruisciSala(radice, dispatch) {
     onclick: () => dispatch({ tipo: 'ui:apriDialogo', dialogo: 'regole', dati: { avvia: true } }),
   }, 'Scegli le regole e avvia');
 
-  // Regole della partita: le sceglie chi guida la stanza (host o admin), le vedono tutti.
+  // Regole della partita: le sceglie chi guida la stanza, le vedono tutti.
   const pulsanteRegole = el('button', {
     type: 'button',
     id: 'sala-cambia-regole',
@@ -484,21 +534,21 @@ function costruisciSala(radice, dispatch) {
   }, 'Esci dalla stanza');
 
   radice.append(
-    el('div', { classe: 'lobby__intestazione' },
+    // In cima lo stato in chiaro: "Sala d'attesa" resta il titolo (piccolo),
+    // la riga grande dice chi si aspetta e cosa succede adesso (statoSala).
+    el('div', { classe: 'lobby__intestazione lobby__intestazione--sala' },
       el('h1', { id: 'lobby-titolo', classe: 'lobby__titolo', tabindex: '-1', 'data-titolo-vista': true },
         'Sala d\'attesa'),
-      el('p', { classe: 'lobby__sottotitolo' },
-        'Condividi il codice o il link: la partita parte quando l\'host la avvia.'),
+      el('p', { id: 'sala-stato', classe: 'sala__stato', role: 'status' }),
+      el('p', { id: 'sala-stato-dettaglio', classe: 'lobby__sottotitolo' }),
     ),
     el('div', { classe: 'sala' },
-      el('section', { classe: 'scheda sala__codice', 'aria-labelledby': 'sala-codice-titolo' },
+      el('section', { id: 'sala-invito', classe: 'scheda sala__codice', 'aria-labelledby': 'sala-codice-titolo' },
         el('h2', { id: 'sala-codice-titolo', classe: 'campo__etichetta' }, 'Codice della stanza'),
         el('p', { id: 'sala-codice', classe: 'sala__codice-valore' }),
         el('div', { classe: 'sala__link' }, campoLink, pulsanteCopia, pulsanteCondividi),
-        el('p', { id: 'sala-nota-locale', classe: 'messaggio messaggio--avviso', role: 'note', hidden: true },
-          'Attenzione: questo link contiene «localhost» e funziona solo su questo computer. '
-          + 'Per invitare gli amici apri il gioco dall\'indirizzo di rete mostrato all\'avvio del server '
-          + '(per esempio http://192.168.1.20:3000) oppure usa un tunnel e imposta PUBLIC_URL: i dettagli sono nel README.'),
+        el('p', { id: 'sala-nota-locale', classe: 'messaggio messaggio--avviso sala__nota', role: 'note', hidden: true },
+          NOTA_LINK_LOCALE),
       ),
       el('section', { classe: 'scheda lobby__riquadro', 'aria-labelledby': 'sala-giocatori-titolo' },
         el('h2', { id: 'sala-giocatori-titolo' }, 'Giocatori'),
@@ -522,16 +572,113 @@ function costruisciSala(radice, dispatch) {
   );
 }
 
+/**
+ * Lo stato della sala d'attesa detto in chiaro, per la riga in cima.
+ *
+ * @param {object} partita  Stato pubblico della stanza (fase `lobby`).
+ * @param {string|null} mioId
+ * @returns {{ testo: string, dettaglio: string, guido: boolean, piena: boolean, compatta: boolean }}
+ *   `testo` è la riga grande, `dettaglio` quella piccola sotto; `guido` dice
+ *   se sono io a guidare la stanza; `compatta` se codice e link vanno ridotti
+ *   a una riga (non devo invitare nessuno: non guido la stanza, o è piena).
+ */
+export function statoSala(partita, mioId) {
+  const giocatori = (partita && partita.giocatori) || [];
+  const guida = giocatori.find((g) => g.id === partita.hostId) || null;
+  // Guida la stanza chi l'ha creata, oppure l'admin (che quando c'è la guida lui).
+  const guido = Boolean(mioId) && (partita.hostId === mioId || partita.adminId === mioId);
+  const connessi = giocatori.filter((g) => g.connesso).length;
+  const piena = giocatori.length >= MAX_GIOCATORI;
+  const nomeGuida = guida ? guida.nome : 'chi guida la stanza';
+  let testo;
+  let dettaglio;
+  if (guido) {
+    if (connessi < MIN_GIOCATORI) {
+      testo = `Servono almeno ${MIN_GIOCATORI} giocatori`;
+      dettaglio = piena
+        ? 'Aspetta che gli altri si ricolleghino: poi puoi avviare la partita.'
+        : 'Manda il link a un amico: appena entra puoi avviare la partita.';
+    } else if (piena) {
+      testo = 'Ci siamo tutti: tocca a te avviare';
+      dettaglio = 'Scegli le regole e avvia la partita.';
+    } else {
+      testo = `Siete in ${connessi}: puoi avviare la partita`;
+      dettaglio = `Scegli le regole e avvia quando volete, oppure aspettate altri giocatori (fino a ${MAX_GIOCATORI}).`;
+    }
+  } else if (piena) {
+    testo = `Ci siamo tutti: aspettiamo ${nomeGuida}`;
+    dettaglio = 'La partita comincia appena la avvia.';
+  } else {
+    testo = `Aspettiamo altri giocatori: ${giocatori.length} di ${MAX_GIOCATORI}`;
+    dettaglio = `La partita comincia quando ${nomeGuida} la avvia.`;
+  }
+  return { testo, dettaglio, guido, piena, compatta: !guido || piena };
+}
+
+/**
+ * Avviso sotto il link quando punta a questo stesso computer. Due frasi
+ * semplici: i dettagli (rete di casa, gioco via Internet) stanno nel README.
+ */
+export const NOTA_LINK_LOCALE = 'Questo link funziona solo su questo computer: i tuoi amici non riuscirebbero ad aprirlo. '
+  + 'Per invitarli, apri il gioco dall\'indirizzo di rete che compare all\'avvio '
+  + '(per esempio http://192.168.1.20:3000) e copia il link da lì.';
+
+/**
+ * Riquadro dell'invito intero (codice grande, link, pulsanti) oppure ridotto a
+ * una riga: «Stanza K7PQ2M», «Copia link», «Condividi…» (base.css,
+ * `.sala__codice--compatta`). Nella riga il campo del link non si vede e non
+ * prende il Tab, ma resta nella pagina: serve alla copia di riserva.
+ */
+function mostraInvito(radice, compatta) {
+  const invito = radice.querySelector('#sala-invito');
+  if (!invito || invito.classList.contains('sala__codice--compatta') === compatta) return;
+  invito.classList.toggle('sala__codice--compatta', compatta);
+  radice.querySelector('#sala-codice-titolo').textContent = compatta ? 'Stanza' : 'Codice della stanza';
+  const campoLink = radice.querySelector('#sala-link');
+  if (compatta) campoLink.setAttribute('tabindex', '-1');
+  else campoLink.removeAttribute('tabindex');
+  // Chi non deve invitare nessuno non ha bisogno di un pulsante in evidenza.
+  const copia = radice.querySelector('#sala-copia');
+  copia.classList.toggle('pulsante--primario', !compatta);
+  copia.classList.toggle('pulsante--secondario', compatta);
+}
+
+/**
+ * Mette `voci` dentro `lista` toccando solo i nodi che escono o entrano: prima
+ * toglie quelli che non ci sono più, poi inserisce i nuovi al loro posto. Chi
+ * resta non viene spostato (uno spostamento sarebbe annunciato come un
+ * ingresso e farebbe ripartire le animazioni).
+ */
+function riordina(lista, voci) {
+  const restano = new Set(voci);
+  for (const nodo of [...lista.childNodes]) {
+    if (!restano.has(nodo)) nodo.remove();
+  }
+  let cursore = lista.firstChild;
+  for (const voce of voci) {
+    if (voce === cursore) cursore = cursore.nextSibling;
+    else lista.insertBefore(voce, cursore);
+  }
+}
+
 function aggiornaSala(radice, stato) {
   const partita = stato.partita;
   const mioId = stato.io && stato.io.giocatoreId;
   const giocatori = partita.giocatori || [];
   const host = giocatori.find((g) => g.id === partita.hostId);
-  // Chi guida la stanza: l'host, oppure l'admin (che quando è presente è anche host).
-  const sonoHost = Boolean(mioId) && (partita.hostId === mioId || partita.adminId === mioId);
+  const sala = statoSala(partita, mioId);
+  const sonoHost = sala.guido;
   const connessi = giocatori.filter((g) => g.connesso).length;
 
-  // Codice e link.
+  // Stato in chiaro, in cima.
+  const nodoStato = radice.querySelector('#sala-stato');
+  if (nodoStato.textContent !== sala.testo) nodoStato.textContent = sala.testo;
+  const nodoDettaglio = radice.querySelector('#sala-stato-dettaglio');
+  if (nodoDettaglio.textContent !== sala.dettaglio) nodoDettaglio.textContent = sala.dettaglio;
+
+  // Codice e link: grandi solo per chi deve ancora invitare qualcuno.
+  const compatta = sala.compatta && !radice.querySelector('#sala-invito').dataset.aperto;
+  mostraInvito(radice, compatta);
   const codice = partita.codice || (stato.io && stato.io.codice) || '';
   const nodoCodice = radice.querySelector('#sala-codice');
   if (nodoCodice.textContent !== codice) {
@@ -542,22 +689,41 @@ function aggiornaSala(radice, stato) {
   const campoLink = radice.querySelector('#sala-link');
   if (campoLink.value !== link) campoLink.value = link;
   const notaLocale = radice.querySelector('#sala-nota-locale');
-  if (notaLocale) notaLocale.hidden = !linkSoloLocale(link);
+  // L'avviso sul link che funziona solo qui serve a chi sta invitando.
+  if (notaLocale) notaLocale.hidden = compatta || !linkSoloLocale(link);
 
-  // Elenco giocatori: ricostruito per intero (non contiene elementi focalizzabili).
+  // Elenco giocatori (non contiene elementi focalizzabili). Le righe che non
+  // cambiano restano gli stessi nodi: così l'elenco `aria-live` annuncia solo
+  // chi entra o esce, e solo la riga di chi è appena entrato fa l'animazione
+  // d'ingresso (base.css, `.sala__giocatore--nuovo`).
   const lista = radice.querySelector('#sala-giocatori');
   const firma = JSON.stringify([giocatori.map((g) => [g.id, g.nome, g.colore, g.connesso]), partita.hostId, mioId]);
   if (lista.dataset.firma !== firma) {
+    // Al primo disegno entra tutta la vista insieme: nessuna riga è "nuova".
+    const giaDisegnata = Boolean(lista.dataset.firma);
     lista.dataset.firma = firma;
+    const righe = new Map();
+    const postiLiberi = [];
+    for (const nodo of [...lista.children]) {
+      if (nodo.dataset.giocatore) righe.set(nodo.dataset.giocatore, nodo);
+      else postiLiberi.push(nodo);
+    }
     const voci = giocatori.map((g) => {
+      const guida = g.id === partita.hostId;
+      const io = g.id === mioId;
+      const firmaRiga = JSON.stringify([g.nome, g.colore, g.connesso, guida, io]);
+      const vecchia = righe.get(String(g.id));
+      if (vecchia && vecchia.dataset.firma === firmaRiga) return vecchia;
       const etichette = [];
-      if (g.id === partita.hostId) etichette.push(el('span', { classe: 'etichetta etichetta--host' }, 'host'));
-      if (g.id === mioId) etichette.push(el('span', { classe: 'etichetta etichetta--io' }, 'tu'));
+      if (guida) etichette.push(el('span', { classe: 'etichetta etichetta--host' }, ETICHETTA_GUIDA));
+      if (io) etichette.push(el('span', { classe: 'etichetta etichetta--io' }, 'tu'));
       if (!g.connesso) etichette.push(el('span', { classe: 'etichetta' }, 'disconnesso'));
       const colore = COLORI.find((c) => c.valore === g.colore);
       return el('li', {
-        classe: `sala__giocatore${g.id === mioId ? ' sala__giocatore--io' : ''}${g.connesso ? '' : ' sala__giocatore--disconnesso'}`,
+        classe: `sala__giocatore${io ? ' sala__giocatore--io' : ''}${g.connesso ? '' : ' sala__giocatore--disconnesso'}`
+          + `${giaDisegnata && !vecchia ? ' sala__giocatore--nuovo' : ''}`,
         stile: `--colore: ${g.colore}`,
+        dataset: { giocatore: String(g.id), firma: firmaRiga },
       },
         el('span', { classe: 'pedina-colore', stile: `--colore: ${g.colore}`, 'aria-hidden': 'true' }),
         el('span', { classe: 'sala__nome' }, g.nome),
@@ -566,31 +732,30 @@ function aggiornaSala(radice, stato) {
       );
     });
     for (let i = giocatori.length; i < MAX_GIOCATORI; i += 1) {
-      voci.push(el('li', { classe: 'sala__posto-libero', 'aria-hidden': 'true' }, 'Posto libero'));
+      voci.push(postiLiberi.shift()
+        || el('li', { classe: 'sala__posto-libero', 'aria-hidden': 'true' }, 'Posto libero'));
     }
-    lista.replaceChildren(...voci);
+    riordina(lista, voci);
     const titolo = radice.querySelector('#sala-giocatori-titolo');
     titolo.textContent = `Giocatori (${giocatori.length} di ${MAX_GIOCATORI})`;
   }
 
-  // Avvio: solo l'host, con almeno 2 giocatori connessi.
+  // Avvio: solo chi guida la stanza, con almeno 2 giocatori connessi. Lo stato
+  // è già scritto in cima: qui resta soltanto il motivo del pulsante spento.
   const pulsanteAvvia = radice.querySelector('#sala-avvia');
   const suggerimento = radice.querySelector('#sala-suggerimento');
   const occupato = Boolean(stato.lobby && stato.lobby.inAttesa);
   pulsanteAvvia.hidden = !sonoHost;
   aggiornaRegole(radice, partita, sonoHost, host);
   pulsanteAvvia.disabled = !sonoHost || connessi < MIN_GIOCATORI || occupato || stato.connessione !== 'connesso';
-  let testo;
-  if (sonoHost) {
-    testo = connessi < MIN_GIOCATORI
-      ? `Servono almeno ${MIN_GIOCATORI} giocatori connessi: manda il link a un amico.`
-      : `Siete in ${connessi}: scegli le regole e avvia quando volete${giocatori.length < MAX_GIOCATORI ? ` (o aspettate altri giocatori, fino a ${MAX_GIOCATORI})` : ''}.`;
-  } else {
-    testo = host
-      ? `In attesa che ${host.nome} avvii la partita…`
-      : 'In attesa che l\'host avvii la partita…';
+  let testo = '';
+  if (sonoHost && connessi < MIN_GIOCATORI) {
+    testo = `Per avviare servono almeno ${MIN_GIOCATORI} giocatori connessi.`;
+  } else if (sonoHost && stato.connessione !== 'connesso') {
+    testo = 'Sei offline: potrai avviare appena torna la connessione.';
   }
   if (suggerimento.textContent !== testo) suggerimento.textContent = testo;
+  suggerimento.hidden = !testo;
 }
 
 // Rotazione del cubo che mostra la faccia n (le stesse facce di tabellone.css).
@@ -678,8 +843,8 @@ function aggiornaRegole(radice, partita, sonoHost, host) {
   }
   const stato = radice.querySelector('#sala-regole-stato');
   let testo;
-  if (impostate) testo = sonoHost ? 'Le hai scelte tu: puoi cambiarle fino all\'avvio.' : `Le ha scelte ${host ? host.nome : 'l\'host'}.`;
-  else testo = sonoHost ? 'Non le hai ancora scelte: si sceglie prima di avviare (sotto ci sono le regole classiche).' : `${host ? host.nome : 'L\'host'} non le ha ancora scelte: per ora valgono le regole classiche.`;
+  if (impostate) testo = sonoHost ? 'Le hai scelte tu: puoi cambiarle fino all\'avvio.' : `Le ha scelte ${host ? host.nome : 'chi guida la stanza'}.`;
+  else testo = sonoHost ? 'Non le hai ancora scelte: si sceglie prima di avviare (sotto ci sono le regole classiche).' : `${host ? host.nome : 'Chi guida la stanza'} non le ha ancora scelte: per ora valgono le regole classiche.`;
   if (stato.textContent !== testo) stato.textContent = testo;
   const pulsante = radice.querySelector('#sala-cambia-regole');
   pulsante.hidden = !sonoHost;

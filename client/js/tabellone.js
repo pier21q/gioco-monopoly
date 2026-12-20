@@ -29,6 +29,7 @@
  */
 
 import { suoni, attivi as suoniAttivi, imposta as impostaSuoni } from '/js/suoni.js';
+import { sigleGiocatori } from '/js/dialoghi.js';
 
 /** "a" davanti a un nome: "ad Anna", "alla banca", "a Bruno". */
 function aChi(nome) {
@@ -46,13 +47,48 @@ function impostaVeloci(si) {
   try { localStorage.setItem(CHIAVE_VELOCE, si ? '1' : '0'); } catch { /* resta per questa pagina */ }
 }
 
+/**
+ * Le durate di dadi, importo e margine d'atterraggio, in ms: con "Animazioni
+ * veloci" si accorciano tutte dello stesso fattore, lo stesso che il CSS riceve
+ * come `--veloce` (lancio dei cubi e importo che sale).
+ */
+export function tempiScena(veloce) {
+  const fattore = veloce ? FATTORE_VELOCE_SCENA : 1;
+  return {
+    fattore,
+    dadi: Math.round(DURATA_DADI * fattore),
+    importo: Math.round(DURATA_IMPORTO * fattore),
+    margine: Math.round(MARGINE_ATTERRAGGIO * fattore),
+  };
+}
+
+/** Segna la preferenza sul tabellone: la classe per la camera, `--veloce` per dadi e importi. */
+function applicaVeloci(ist) {
+  const si = veloci();
+  ist.radice.classList.toggle('tab--veloce', si);
+  if (ist.el.tab) ist.el.tab.style.setProperty('--veloce', String(tempiScena(si).fattore));
+}
+
 const RAPPORTO_ANGOLO = 1.6;            // lato dell'angolo / lato corto di una casella
 const UNITA_TOTALI = 2 * RAPPORTO_ANGOLO + 9;
 const NUMERO_CASELLE = 40;
 const DURATA_DADI = 720;                // ms dell'animazione di lancio
+const DURATA_IMPORTO = 1700;            // ms dell'importo che sale sopra la pedina (volo-sale in tabellone.css)
+const MARGINE_ATTERRAGGIO = 220;        // ms dopo l'ultima tappa, prima delle conseguenze
 const DURATA_CARTA_VISIBILE = 8000;     // ms prima che la carta pescata torni via da sola
+const USCITA_CARTA = 200;               // ms dell'uscita della carta (carta-via in tabellone.css)
+const USCITA_TIMBRO = 200;              // ms con cui il timbro "Ipotecata" se ne va (timbro-via)
+const USCITA_PEDINA = 420;              // ms dell'uscita di scena di chi fallisce (pedina-esce)
 const CHIAVE_VELOCE = 'monopoly.animazioni-veloci';
 const FATTORE_VELOCE = 0.4;             // pedine più rapide con "Animazioni veloci"
+const FATTORE_VELOCE_SCENA = 0.5;       // dadi, importi e margine d'atterraggio: un fattore solo, passato al CSS come --veloce
+const INTRO_PEDINE = 1900;              // ms dall'ingresso del tabellone a quando compaiono le pedine
+const INTRO_PEDINE_VELOCE = 600;        // con "Animazioni veloci" la camera ci mette 400 ms
+const CHIAVE_INTRO = 'monopoly.intro';
+const CORIANDOLI = 90;                  // fine partita, su schermi larghi
+const CORIANDOLI_STRETTO = 40;          // sotto i 40rem
+const CORPO_NOME = 0.165;               // corpo dei nomi sulle caselle, in unità (come in tabellone.css)
+const LETTERE_PER_RIGA = 9;             // lettere che stanno su una riga a corpo pieno con i caratteri stretti
 const PASSO_MAX = 230;                  // ms per casella
 const PASSO_MIN = 70;
 const DURATA_MAX_PERCORSO = 2600;       // un giro lungo (carta "vai a") resta sotto i 2,6 s
@@ -120,6 +156,7 @@ const ICONE_CAMERA = {
   veloce: SVG('<path d="M4 6.5v11l7-5.5zM12 6.5v11l7-5.5z" class="pieno"/>'),
   suono: SVG('<path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" class="pieno"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>'),
   segui: SVG('<circle cx="12" cy="12" r="3.2" class="pieno"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/><circle cx="12" cy="12" r="7.2"/>'),
+  altro: SVG('<circle cx="5" cy="12" r="2" class="pieno"/><circle cx="12" cy="12" r="2" class="pieno"/><circle cx="19" cy="12" r="2" class="pieno"/>'),
 };
 const CHIAVE_CAMERA = 'monopoly.camera';
 const TILT_3D = 54;                     // gradi di inclinazione del piano
@@ -200,6 +237,14 @@ export function render(radice, stato, opzioni = {}) {
     ascoltatori: [],
     camera: leggiCamera(),
     fineAnimazione: 0,            // istante (performance.now) in cui dadi e pedine si fermano
+    fineDadi: 0,                  // istante in cui il lancio in corso si ferma
+    dadiInVolo: null,             // valori ("3-4") del lancio che si sta animando
+    codice: (partita && partita.codice) || '',
+    intro: false,                 // l'ingresso del tabellone è in corso
+    seguita: null,                // giocatore di turno: la telecamera segue la sua pedina
+    inPresa: false,               // qualcuno sta girando o spostando il tabellone con le dita
+    cameraScritta: {},            // ultimi valori della camera scritti nel DOM
+    timerTimbri: new Map(),       // casella -> timer del timbro "Ipotecata" che entra o esce
     festa: false,
     inConsegna: new Set(),     // caselle il cui contratto iniziale è ancora in volo
     lato: 0,                      // lato del tabellone in px
@@ -290,8 +335,11 @@ export function distruggi() {
   clearTimeout(ist.timerDadi);
   clearTimeout(ist.timerCarta);
   clearTimeout(ist.timerRiponiCarta);
+  clearTimeout(ist.timerEsceCarta);
   clearTimeout(ist.timerCamera);
   clearTimeout(ist.timerCentro);
+  ist.timerTimbri.forEach((timer) => clearTimeout(timer));
+  ist.timerTimbri.clear();
   ist.ascoltatori.forEach(([el, tipo, fn]) => el.removeEventListener(tipo, fn));
   if (ist.osservatore) ist.osservatore.disconnect();
   if (ist.el.tab && ist.el.tab.parentNode === ist.radice) ist.radice.removeChild(ist.el.tab);
@@ -378,6 +426,50 @@ function nomeBreve(nome) {
   return breve || nome;
 }
 
+/**
+ * Larghezza della parola più larga del nome, in lettere maiuscole medie: è lei
+ * che decide se il nome sta nella casella. Le lettere non sono larghe uguali
+ * (in "IMPREVISTI" le tre I contano mezza lettera, la M di "MONTEROSA" più di
+ * una): contarle e basta stringerebbe nomi che ci stanno.
+ */
+export function lettereNome(nome) {
+  const peso = (lettera) => {
+    if (/[IJ1!.,'’]/.test(lettera)) return 0.5;
+    if (/[LTF]/.test(lettera)) return 0.85;
+    if (/[MW]/.test(lettera)) return 1.2;
+    return 1;
+  };
+  const larghezza = (parola) => Array.from(parola.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleUpperCase('it-IT'))
+    .reduce((somma, lettera) => somma + peso(lettera), 0);
+  const piuLarga = String(nome ?? '').split(/\s+/).reduce((piu, parola) => Math.max(piu, larghezza(parola)), 0);
+  return Math.round(piuLarga * 100) / 100;
+}
+
+/**
+ * Corpo (in unità) con cui il nome sta sulla casella andando a capo solo fra
+ * le parole: pieno finché la parola più lunga sta su una riga, poi più piccolo
+ * in proporzione ("PATRIMONIALE" non si spezza, si stringe). Il conto lo rifà
+ * il CSS con `--lettere` e `--lettere-breve`: i due devono dare lo stesso numero.
+ */
+export function corpoNome(nome, corpo = CORPO_NOME) {
+  const lettere = Math.max(1, lettereNome(nome));
+  return Math.min(corpo, (CORPO_NOME * LETTERE_PER_RIGA) / lettere);
+}
+
+/**
+ * L'ingresso del tabellone si vede una volta per stanza e per scheda, non a
+ * ogni ricarica della pagina: true se va mostrato adesso (e lo segna come visto).
+ */
+export function introDaMostrare(codice, archivio) {
+  const chiave = String(codice || '');
+  try {
+    const dove = archivio || sessionStorage;
+    if (dove.getItem(CHIAVE_INTRO) === chiave) return false;
+    dove.setItem(CHIAVE_INTRO, chiave);
+  } catch { /* senza archivio si rivede a ogni ricarica: pazienza */ }
+  return true;
+}
+
 function costruisci(ist) {
   const { radice } = ist;
   const tab = el('div', 'tab');
@@ -427,19 +519,28 @@ function costruisci(ist) {
   ist.el.strato = strato;
   ist.el.edifici = edifici;
 
+  applicaVeloci(ist);
   applicaCamera(ist);
   misura(ist);
-  if (animazioniAttive(ist) && document.visibilityState === 'visible') {
+  if (animazioniAttive(ist) && document.visibilityState === 'visible' && introDaMostrare(ist.codice)) {
     // Ingresso: il tabellone arriva sul tavolo ruotando, poi compaiono pedine e case.
     // (Con un timer e non con requestAnimationFrame, che in una scheda in secondo
-    // piano non scatta e lascerebbe il tabellone invisibile.)
+    // piano non scatta e lascerebbe il tabellone invisibile.) Si vede una volta
+    // per stanza: ricaricando la pagina il tabellone è già al suo posto.
+    const pedine = veloci() ? INTRO_PEDINE_VELOCE : INTRO_PEDINE;
+    ist.intro = true;
     tab.classList.add('tab--intro');
     void tab.offsetWidth;
     setTimeout(() => {
       tab.classList.add('tab--intro-via');
       tab.classList.remove('tab--intro');
-      setTimeout(() => tab.classList.remove('tab--intro-via'), 1900);
+      setTimeout(() => {
+        tab.classList.remove('tab--intro-via');
+        ist.intro = false;
+      }, pedine);
     }, 40);
+    // Finestre e messaggi aspettano che il tabellone sia arrivato, pedine comprese.
+    prolungaAttesa(ist, 40 + pedine);
   }
   if (typeof ResizeObserver === 'function') {
     ist.osservatore = new ResizeObserver(() => misura(ist));
@@ -509,6 +610,9 @@ function creaCasella(ist, c, i) {
     const nome = el('span', 'casella__nome');
     nome.appendChild(el('span', 'nome-lungo', c.nome));
     nome.appendChild(el('span', 'nome-breve', nomeBreve(c.nome)));
+    // A capo solo fra le parole: se una parola è troppo lunga il CSS stringe il corpo.
+    nome.style.setProperty('--lettere', String(Math.max(1, lettereNome(c.nome))));
+    nome.style.setProperty('--lettere-breve', String(Math.max(1, lettereNome(nomeBreve(c.nome)))));
     testo.appendChild(nome);
 
     if (c.prezzo != null) testo.appendChild(el('span', 'casella__prezzo', euro(c.prezzo)));
@@ -680,11 +784,18 @@ function applica(ist, partita, { iniziale }) {
   }
   const giocatori = Array.isArray(partita.giocatori) ? partita.giocatori : [];
   const perId = new Map(giocatori.map((g) => [g.id, g]));
-  const ctx = { partita, giocatori, perId };
+  // Le stesse sigle dei pannelli: due nomi con la stessa iniziale restano distinti.
+  const sigle = sigleGiocatori(giocatori);
+  const ctx = { partita, giocatori, perId, sigle };
 
+  // La telecamera segue la pedina di chi è di turno (vedi avviaPercorso e seguiTurno).
+  ist.seguita = partita.turno ? partita.turno.giocatoreId : null;
   const lanciati = aggiornaDadi(ist, ctx, iniziale);
-  if (lanciati) prolungaAttesa(ist, DURATA_DADI);
-  aggiornaPedine(ist, ctx, iniziale, lanciati ? DURATA_DADI : 0);
+  if (lanciati) prolungaAttesa(ist, tempiScena(veloci()).dadi);
+  // Pedine e telecamera partono quando i dadi si fermano: vale anche per uno
+  // stato che arriva mentre i cubi di un lancio precedente sono ancora in aria.
+  const restoDadi = Math.max(0, Math.round(ist.fineDadi - performance.now()));
+  aggiornaPedine(ist, ctx, iniziale, restoDadi);
   if (!iniziale) mostraMovimentiDenaro(ist, ctx);
   if (partita.fase === 'finePartita' && !ist.festa) {
     ist.festa = true;
@@ -694,7 +805,8 @@ function applica(ist, partita, { iniziale }) {
   const consegna = consegnaDaMostrare(ist, ctx);
   ist.inConsegna = new Set((consegna || []).map((v) => v.indice));
   aggiornaCaselle(ist, ctx);
-  if (consegna) mostraConsegna(ist, consegna, iniziale ? 1500 : 250);
+  // Se il tabellone sta ancora arrivando sul tavolo, i contratti aspettano che sia fermo.
+  if (consegna) mostraConsegna(ist, consegna, ist.intro ? (veloci() ? 500 : 1500) : 250);
   // Il testo al centro ("Decide se comprare…") non anticipa dove arriverà la pedina.
   const daAspettare = iniziale ? 0 : attesa();
   clearTimeout(ist.timerCentro);
@@ -708,7 +820,7 @@ function applica(ist, partita, { iniziale }) {
   aggiornaCarta(ist, ctx, iniziale);
   disegnaSelezione(ist);
   ist.prec = partita;
-  seguiTurno(ist, ctx, lanciati ? DURATA_DADI : 0);
+  seguiTurno(ist, ctx, restoDadi);
   if (iniziale) setTimeout(() => misura(ist), 0); // i pannelli arrivano dopo il tabellone
 }
 
@@ -723,7 +835,7 @@ function animazioniAttive(ist) {
 
 // --- caselle -----------------------------------------------------------------
 
-function aggiornaCaselle(ist, { partita, perId, giocatori }) {
+function aggiornaCaselle(ist, { partita, perId, giocatori, sigle }) {
   const proprieta = partita.proprieta || {};
   const presenti = new Map();
   for (const g of giocatori) {
@@ -743,13 +855,14 @@ function aggiornaCaselle(ist, { partita, perId, giocatori }) {
     // Proprietario: bordo colore + gettone con l'iniziale (non solo colore).
     const badge = b.querySelector('.casella__proprietario');
     if (badge) {
-      const chiave = prop ? `${prop.id}|${prop.colore}|${prop.nome}` : '';
+      const sigla = prop ? siglaDi(sigle, prop) : '';
+      const chiave = prop ? `${prop.id}|${prop.colore}|${sigla}` : '';
       if (badge.dataset.chiave !== chiave) {
         const eraDi = badge.dataset.chiave || '';
         badge.dataset.chiave = chiave;
         badge.hidden = !prop;
         if (prop) {
-          badge.textContent = iniziale(prop.nome);
+          badge.textContent = sigla;
           badge.style.setProperty('--colore-giocatore', prop.colore);
           badge.style.color = testoSu(prop.colore);
           b.style.setProperty('--proprietario', prop.colore);
@@ -776,10 +889,7 @@ function aggiornaCaselle(ist, { partita, perId, giocatori }) {
 
     // Ipoteca: tratteggio + timbro "Ipotecata".
     const timbro = b.querySelector('.casella__timbro');
-    if (timbro) {
-      timbro.hidden = !ipotecata;
-      b.classList.toggle('ipotecata', ipotecata);
-    }
+    if (timbro && b.classList.contains('ipotecata') !== ipotecata) cambiaIpoteca(ist, i, b, timbro, ipotecata);
 
     // Case e albergo sulla banda.
     const edifici = b.querySelector('.casella__edifici');
@@ -799,6 +909,38 @@ function aggiornaCaselle(ist, { partita, perId, giocatori }) {
     b.classList.toggle('turno-qui', qui.some((g) => partita.turno && g.id === partita.turno.giocatoreId));
   });
   if (ist.inLuce) disegnaLuce(ist);
+}
+
+/**
+ * Ipoteca messa o tolta: il timbro batte sulla casella (o se ne va) e il
+ * cartoncino cambia con una breve transizione (tabellone.css). Al primo
+ * disegno e col movimento ridotto il cambio è immediato.
+ */
+function cambiaIpoteca(ist, indice, b, timbro, ipotecata) {
+  clearTimeout(ist.timerTimbri.get(indice));
+  ist.timerTimbri.delete(indice);
+  b.classList.toggle('ipotecata', ipotecata);
+  b.classList.remove('timbro-entra', 'timbro-esce');
+  const anima = Boolean(ist.prec) && animazioniAttive(ist);
+  if (ipotecata) {
+    timbro.hidden = false;
+    if (!anima) return;
+    void timbro.offsetWidth; // riavvia l'animazione
+    b.classList.add('timbro-entra');
+    ist.timerTimbri.set(indice, setTimeout(() => {
+      ist.timerTimbri.delete(indice);
+      b.classList.remove('timbro-entra');
+    }, 400));
+  } else if (anima) {
+    b.classList.add('timbro-esce');
+    ist.timerTimbri.set(indice, setTimeout(() => {
+      ist.timerTimbri.delete(indice);
+      b.classList.remove('timbro-esce');
+      timbro.hidden = true;
+    }, USCITA_TIMBRO));
+  } else {
+    timbro.hidden = true;
+  }
 }
 
 // --- contratti che volano ----------------------------------------------------
@@ -870,13 +1012,10 @@ function volaAtto(ist, indice, g, { ritardo = 0, mia = false, acquisto = false }
     atto.style.setProperty('--colore-giocatore', g.colore);
     atto.style.setProperty('--volo', `${Math.round(durata)}ms`);
     atto.appendChild(el('span', 'tab-atto__carta'));
-    atto.style.left = '50%';
-    atto.style.top = '50%';
+    mettiSulPiano(atto, { x: UNITA_TOTALI / 2, y: UNITA_TOTALI / 2 });
     ist.el.strato.appendChild(atto);
     void atto.offsetWidth;
-    const meta = centroCasella(indice);
-    atto.style.left = `${(meta.x / UNITA_TOTALI) * 100}%`;
-    atto.style.top = `${(meta.y / UNITA_TOTALI) * 100}%`;
+    mettiSulPiano(atto, centroCasella(indice));
     atto.classList.add('in-volo');
     suoni.carta();
     setTimeout(() => {
@@ -887,8 +1026,7 @@ function volaAtto(ist, indice, g, { ritardo = 0, mia = false, acquisto = false }
       posa();
       if (acquisto || mia) {
         const onda = el('span', 'tab-onda');
-        onda.style.left = atto.style.left;
-        onda.style.top = atto.style.top;
+        copiaPunto(atto, onda);
         onda.style.setProperty('--colore', g.colore);
         ist.el.strato.appendChild(onda);
         setTimeout(() => onda.remove(), 1100);
@@ -1011,6 +1149,11 @@ function descriviAffitto(ist, c, i, p, partita) {
   return '';
 }
 
+/** La sigla di un giocatore (una lettera, due se serve a distinguerlo). */
+function siglaDi(sigle, g) {
+  return (sigle && sigle.get(g.id)) || iniziale(g.nome);
+}
+
 function iniziale(nome) {
   const s = String(nome || '?').trim();
   return (Array.from(s)[0] || '?').toLocaleUpperCase('it-IT');
@@ -1087,7 +1230,7 @@ function puntoNelGruppo(chiave, k, n) {
   return { x: base.x + d[1] + spinta, y: base.y + d[0] };
 }
 
-function aggiornaPedine(ist, { partita, giocatori, perId }, iniziale_, ritardo) {
+function aggiornaPedine(ist, { partita, giocatori, perId, sigle }, iniziale_, ritardo) {
   const strato = ist.el.strato;
   const riposo = posizioniARiposo(giocatori);
   const precPerId = new Map(((ist.prec && ist.prec.giocatori) || []).map((g) => [g.id, g]));
@@ -1100,8 +1243,15 @@ function aggiornaPedine(ist, { partita, giocatori, perId }, iniziale_, ritardo) 
     if (!g || g.fallito) {
       const token = ist.animazioni.get(id);
       if (token) token.annullato = true;
-      pedina.remove();
       ist.pedine.delete(id);
+      if (anima) {
+        // Bancarotta (o abbandono): la pedina esce di scena, non sparisce di colpo.
+        pedina.classList.remove('di-turno', 'atterra', 'in-cammino', 'pedina--in-luce');
+        pedina.classList.add('esce');
+        setTimeout(() => pedina.remove(), USCITA_PEDINA);
+      } else {
+        pedina.remove();
+      }
     }
   }
 
@@ -1122,7 +1272,9 @@ function aggiornaPedine(ist, { partita, giocatori, perId }, iniziale_, ritardo) 
       ist.pedine.set(g.id, pedina);
     }
     const lettera = pedina.querySelector('.pedina__lettera');
-    lettera.textContent = iniziale(g.nome);
+    const sigla = siglaDi(sigle, g);
+    lettera.textContent = sigla;
+    lettera.classList.toggle('pedina__lettera--lunga', sigla.length > 1);
     pedina.style.setProperty('--colore-giocatore', g.colore);
     pedina.style.setProperty('--testo-giocatore', testoSu(g.colore));
     pedina.style.zIndex = String(10 + ordine);
@@ -1153,7 +1305,7 @@ function aggiornaPedine(ist, { partita, giocatori, perId }, iniziale_, ritardo) 
     }
     const percorso = calcolaPercorso(da, a, gPrec, g, partita.log);
     if (g.inPrigione && !gPrec.inPrigione) arresta(ist, pedina, ritardo);
-    avviaPercorso(ist, g.id, pedina, percorso, finale, ritardo);
+    avviaPercorso(ist, g.id, pedina, percorso, finale, ritardo, a);
   });
 }
 
@@ -1216,29 +1368,38 @@ function attendi(ms) {
   return new Promise((ok) => setTimeout(ok, ms));
 }
 
-async function avviaPercorso(ist, id, pedina, intermedie, finale, ritardo) {
+/**
+ * La pedina cammina tappa per tappa fino a `finale` (il punto a riposo sulla
+ * casella `arrivo`). Se è la pedina di chi è di turno la telecamera la segue a
+ * ogni tappa: gira quando cambia lato e, da vicino, la tiene al centro; così
+ * non arriva sulla casella d'arrivo prima della pedina.
+ */
+async function avviaPercorso(ist, id, pedina, intermedie, finale, ritardo, arrivo) {
   const vecchio = ist.animazioni.get(id);
   if (vecchio) vecchio.annullato = true;
-  const token = { annullato: false, finale };
+  const token = { annullato: false, finale, arrivo };
   ist.animazioni.set(id, token);
 
   const tappe = intermedie.length + 1;
   const fattore = veloci() ? FATTORE_VELOCE : 1;
   const passo = Math.max(PASSO_MIN * fattore, Math.min(PASSO_MAX * fattore, (DURATA_MAX_PERCORSO * fattore) / tappe));
   // Chi aspetta la fine del movimento (finestre, messaggi) conta anche l'atterraggio.
-  prolungaAttesa(ist, (ritardo || 0) + tappe * passo + 220);
+  prolungaAttesa(ist, (ritardo || 0) + tappe * passo + tempiScena(veloci()).margine);
   pedina.classList.add('in-cammino');
   try {
     if (ritardo) await attendi(ritardo);
     for (const indice of intermedie) {
       if (token.annullato || corrente !== ist) return;
       posiziona(pedina, centroCasella(indice), passo * 0.9);
+      // Mentre si gira il tabellone con le dita la vista resta a chi la sta muovendo.
+      if (ist.seguita === id && !ist.inPresa) inquadra(ist, indice);
       saltella(pedina, passo);
       suoni.passo();
       await attendi(passo);
     }
     if (token.annullato || corrente !== ist) return;
     posiziona(pedina, token.finale, passo * 0.9);
+    if (ist.seguita === id && Number.isInteger(arrivo)) inquadra(ist, arrivo);
     saltella(pedina, passo);
     await attendi(passo);
     if (token.annullato || corrente !== ist) return;
@@ -1300,13 +1461,13 @@ function mostraMovimentiDenaro(ist, { giocatori }) {
       if (!pedina) return;
       const volo = el('span', `volo ${delta > 0 ? 'volo--entra' : 'volo--esce'}`);
       volo.style.setProperty('--colore', g.colore || '#888');
-      volo.style.left = pedina.style.left;
-      volo.style.top = pedina.style.top;
+      copiaPunto(pedina, volo);
       const testo = el('span', 'volo__testo', `${delta > 0 ? '+' : '−'}${euro(Math.abs(delta))}`);
       testo.style.animationDelay = `${k * 120}ms`;
       volo.appendChild(testo);
       ist.el.strato.appendChild(volo);
-      setTimeout(() => volo.remove(), 1900 + k * 120);
+      // L'animazione dura `importo` ms (più corta con "Animazioni veloci"): poi l'elemento si toglie.
+      setTimeout(() => volo.remove(), tempiScena(veloci()).importo + 200 + k * 120);
       // Un solo suono per aggiornamento: quello che riguarda me, altrimenti il primo.
       if (!suonato && (g.id === ist.mioId || cambi.every((c) => c.g.id !== ist.mioId))) {
         suonato = true;
@@ -1316,12 +1477,26 @@ function mostraMovimentiDenaro(ist, { giocatori }) {
   }, ritardo);
 }
 
+/** Quanti coriandoli a fine partita: meno sugli schermi stretti (sotto i 40rem), dove pesano di più. */
+export function quantiCoriandoli(stretto) {
+  return stretto ? CORIANDOLI_STRETTO : CORIANDOLI;
+}
+
+function schermoStretto() {
+  try {
+    return window.matchMedia('(max-width: 40rem)').matches;
+  } catch {
+    return false;
+  }
+}
+
 /** Fine partita: coriandoli sopra il tabellone. */
 function festeggia(ist) {
   const festa = el('div', 'tab__festa');
   festa.setAttribute('aria-hidden', 'true');
   const colori = ['#e03a30', '#f7d84a', '#2fa84f', '#1b56c4', '#f29a2e', '#d84a9c', '#9bd4f0', '#f7f0dc'];
-  for (let k = 0; k < 90; k += 1) {
+  const quanti = quantiCoriandoli(schermoStretto());
+  for (let k = 0; k < quanti; k += 1) {
     const c = el('i');
     c.style.left = `${Math.random() * 100}%`;
     c.style.background = colori[k % colori.length];
@@ -1339,8 +1514,29 @@ function festeggia(ist) {
 function posiziona(pedina, punto, durata) {
   if (!punto) return;
   pedina.style.setProperty('--durata', `${Math.round(durata)}ms`);
-  pedina.style.left = `${(punto.x / UNITA_TOTALI) * 100}%`;
-  pedina.style.top = `${(punto.y / UNITA_TOTALI) * 100}%`;
+  mettiSulPiano(pedina, punto);
+}
+
+/**
+ * Mette un elemento dello strato (pedina, contratto, importo, onda) su un
+ * punto del piano, in unità di griglia. Il CSS lo sposta con `translate`
+ * (--px e --py per --u): una trasformazione, non `left`/`top`, così il
+ * cammino non rifà l'impaginazione a ogni fotogramma.
+ */
+function mettiSulPiano(elemento, punto) {
+  elemento.style.setProperty('--px', puntoCss(punto.x));
+  elemento.style.setProperty('--py', puntoCss(punto.y));
+}
+
+/** Coordinata in unità come numero per il CSS (quattro decimali bastano: meno di un centesimo di pixel). */
+export function puntoCss(valore) {
+  return String(Math.round((Number(valore) || 0) * 10000) / 10000);
+}
+
+/** Mette `a` nello stesso punto del piano di `da`. */
+function copiaPunto(da, a) {
+  a.style.setProperty('--px', da.style.getPropertyValue('--px') || '0');
+  a.style.setProperty('--py', da.style.getPropertyValue('--py') || '0');
 }
 
 function saltella(pedina, durata) {
@@ -1361,6 +1557,15 @@ function ultimoEvento(partita, tipi, dopoIndice = -1) {
   return null;
 }
 
+/**
+ * Un lancio già partito va lasciato finire: se mentre i cubi sono in aria
+ * arriva un altro stato con gli stessi dadi (nessun lancio nuovo), non si
+ * toccano né il timer né la classe `in-lancio`. Prima i dadi scattavano a terra.
+ */
+export function lancioDaLasciare({ daAnimare, inLancio, inVolo, valori }) {
+  return !daAnimare && Boolean(inLancio) && inVolo != null && inVolo === valori;
+}
+
 /** Aggiorna i dadi; ritorna true se è appena avvenuto un nuovo lancio animato. */
 function aggiornaDadi(ist, { partita, perId }, iniziale_) {
   const dadi = Array.isArray(partita.dadi) && partita.dadi.length === 2 ? partita.dadi : null;
@@ -1374,10 +1579,13 @@ function aggiornaDadi(ist, { partita, perId }, iniziale_) {
 
   const zona = ist.el.zonaDadi;
   if (!dadi) {
+    clearTimeout(ist.timerDadi);
+    ist.dadiInVolo = null;
+    ist.fineDadi = 0;
     ist.el.dadi.forEach((d) => mostraDado(d, 0));
     ist.el.totale.textContent = '';
     zona.setAttribute('aria-label', 'Dadi: nessun lancio ancora');
-    zona.classList.remove('doppio');
+    zona.classList.remove('doppio', 'in-lancio');
     return false;
   }
   // Il lancio per l'affitto di una società (carta) non conta come doppio.
@@ -1393,11 +1601,17 @@ function aggiornaDadi(ist, { partita, perId }, iniziale_) {
     ist.el.totale.textContent = doppio ? `${dadi[0] + dadi[1]} · doppio` : String(dadi[0] + dadi[1]);
     zona.classList.toggle('doppio', doppio);
     zona.classList.remove('in-lancio');
+    ist.dadiInVolo = null;
   };
 
   const daAnimare = !iniziale_ && (ev ? nuovo : (nuovo && cambiatiValori)) && animazioniAttive(ist);
+  const valori = dadi.join('-');
+  if (lancioDaLasciare({ daAnimare, inLancio: zona.classList.contains('in-lancio'), inVolo: ist.dadiInVolo, valori })) {
+    return false; // i cubi stanno ancora rotolando: finiscono da soli
+  }
   clearTimeout(ist.timerDadi);
   if (!daAnimare) {
+    ist.fineDadi = 0;
     finisci();
     return false;
   }
@@ -1409,7 +1623,11 @@ function aggiornaDadi(ist, { partita, perId }, iniziale_) {
   // I cubi rotolano (due giri completi) fino a mostrare il valore; il totale arriva a fine lancio.
   mostraDado(ist.el.dadi[0], dadi[0], 2);
   mostraDado(ist.el.dadi[1], dadi[1], 2);
-  ist.timerDadi = setTimeout(() => finisci(0), DURATA_DADI - 40);
+  // Con "Animazioni veloci" il lancio dura meno: lo stesso fattore accorcia l'animazione nel CSS.
+  const durata = tempiScena(veloci()).dadi;
+  ist.dadiInVolo = valori;
+  ist.fineDadi = performance.now() + durata;
+  ist.timerDadi = setTimeout(() => finisci(0), Math.max(0, durata - 40));
   return true;
 }
 
@@ -1425,7 +1643,8 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
     if (!dopo) mostra = ev.evento;
   }
   if (!mostra) {
-    carta.hidden = true;
+    // Nuovo lancio o nuovo turno: la carta ancora sul tavolo esce, non sparisce di colpo.
+    nascondiCarta(ist, !iniziale_);
     clearTimeout(ist.timerCarta);
     ist.cartaInArrivo = false;
     ist.el.mazzoP.classList.remove('svuotato');
@@ -1443,7 +1662,7 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
   clearTimeout(ist.timerCarta);
   if (ritardo > 0) {
     ist.cartaInArrivo = true;
-    carta.hidden = true;
+    nascondiCarta(ist, false);
     ist.timerCarta = setTimeout(() => {
       ist.cartaInArrivo = false;
       if (corrente === ist && ist.chiaveCarta === chiave) rivela();
@@ -1463,8 +1682,9 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
   carta.setAttribute('aria-label', `Carta ${NOMI_MAZZO[mazzo]} pescata`);
   ist.el.mazzoP.classList.toggle('svuotato', mazzo === 'probabilita');
   ist.el.mazzoI.classList.toggle('svuotato', mazzo === 'imprevisti');
+  clearTimeout(ist.timerEsceCarta); // un'uscita ancora in corso riguardava la carta di prima
   carta.hidden = false;
-  carta.classList.remove('pescata');
+  carta.classList.remove('pescata', 'in-uscita');
   if (!iniziale_ && animazioniAttive(ist)) {
     void carta.offsetWidth;
     carta.classList.add('pescata');
@@ -1481,15 +1701,39 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
     clearTimeout(ist.timerRiponiCarta);
     if (corrente !== ist || ist.chiaveCarta !== chiave) return;
     ist.cartaRiposta = chiave;
-    carta.hidden = true;
+    nascondiCarta(ist, true);
     ist.el.mazzoP.classList.remove('svuotato');
     ist.el.mazzoI.classList.remove('svuotato');
   }
 }
 
+/**
+ * Toglie la carta pescata dal tavolo. Con `animata` fa una breve uscita
+ * (classe `in-uscita`, tabellone.css) prima di nasconderla; col movimento
+ * ridotto, o se è già nascosta, sparisce e basta.
+ */
+function nascondiCarta(ist, animata) {
+  const { carta } = ist.el;
+  if (carta.hidden) return;
+  if (animata && animazioniAttive(ist)) {
+    if (carta.classList.contains('in-uscita')) return; // sta già uscendo
+    carta.classList.remove('pescata');
+    carta.classList.add('in-uscita');
+    clearTimeout(ist.timerEsceCarta);
+    ist.timerEsceCarta = setTimeout(() => {
+      carta.hidden = true;
+      carta.classList.remove('in-uscita');
+    }, USCITA_CARTA);
+    return;
+  }
+  clearTimeout(ist.timerEsceCarta);
+  carta.classList.remove('in-uscita');
+  carta.hidden = true;
+}
+
 // --- centro: turno e fase ---------------------------------------------------
 
-function aggiornaCentro(ist, { partita, perId }) {
+function aggiornaCentro(ist, { partita, perId, sigle }) {
   const e = ist.el;
   const turnoId = partita.turno ? partita.turno.giocatoreId : null;
   const g = turnoId ? perId.get(turnoId) : null;
@@ -1498,11 +1742,11 @@ function aggiornaCentro(ist, { partita, perId }) {
   if (partita.fase === 'finePartita') {
     const v = perId.get(partita.vincitoreId);
     e.turnoNome.textContent = v ? (v.id === ist.mioId ? 'Hai vinto!' : `Vince ${v.nome}`) : 'Partita finita';
-    impostaSegno(e.turnoSegno, v);
+    impostaSegno(e.turnoSegno, v, sigle);
     e.turnoFase.textContent = 'Partita finita';
   } else if (g) {
     e.turnoNome.textContent = mio ? 'Tocca a te' : `Tocca ${aChi(g.nome)}`;
-    impostaSegno(e.turnoSegno, g);
+    impostaSegno(e.turnoSegno, g, sigle);
     e.turnoFase.textContent = descriviFase(ist, partita, g, perId);
   } else {
     e.turnoNome.textContent = 'In attesa di iniziare';
@@ -1525,10 +1769,10 @@ function aggiornaCentro(ist, { partita, perId }) {
   e.centro.dataset.fase = partita.fase || '';
 }
 
-function impostaSegno(segno, g) {
+function impostaSegno(segno, g, sigle) {
   segno.hidden = !g;
   if (!g) return;
-  segno.textContent = iniziale(g.nome);
+  segno.textContent = siglaDi(sigle, g);
   segno.style.setProperty('--colore-giocatore', g.colore);
   segno.style.color = testoSu(g.colore);
 }
@@ -1613,9 +1857,11 @@ function tastiera(ist, e) {
   let dest = null;
   if (DIREZIONI[e.key]) {
     const { riga, colonna } = coordinate(i);
-    // Le frecce seguono quello che si vede: con il tabellone girato cambiano direzione.
+    // Le frecce seguono quello che si vede: con il tabellone girato cambiano direzione
+    // (dall'alto il tabellone è sempre dritto, qualunque giro avesse prima).
     let [dr, dc] = DIREZIONI[e.key];
-    const quarti = ((Math.round(ist.camera.giro / 90) % 4) + 4) % 4;
+    const giroVisto = ist.camera.vista === 'alto' ? 0 : ist.camera.giro;
+    const quarti = ((Math.round(giroVisto / 90) % 4) + 4) % 4;
     for (let q = 0; q < quarti; q += 1) [dr, dc] = [-dc, dr];
     const vicina = INDICE_DA_CELLA.get(`${riga + dr},${colonna + dc}`);
     if (vicina !== undefined) dest = vicina;
@@ -1638,16 +1884,36 @@ function tastiera(ist, e) {
 // Camera: inclinazione, giro, zoom, inseguimento della pedina di turno
 // ---------------------------------------------------------------------------
 
+/**
+ * La vista con cui si parte: chi ha già scelto (preferenza salvata) tiene la
+ * sua; altrimenti dall'alto sugli schermi larghi, dove la vista inclinata
+ * lascia vuoto sotto il tabellone e il lato lontano non si legge, e inclinata
+ * sul telefono.
+ */
+export function vistaIniziale(salvata, schermoLargo) {
+  if (salvata && typeof salvata === 'object' && (salvata.vista === 'alto' || salvata.vista === '3d')) return salvata.vista;
+  return schermoLargo ? 'alto' : '3d';
+}
+
+function schermoLargo() {
+  try {
+    return window.matchMedia('(min-width: 64rem)').matches;
+  } catch {
+    return false;
+  }
+}
+
 function leggiCamera() {
   const base = { giro: 0, vista: '3d', zoom: null, segui: true, pan: 0, panY: 0, pizzico: 1 };
+  let salvata = null;
   try {
-    const salvata = JSON.parse(localStorage.getItem(CHIAVE_CAMERA) || 'null');
+    salvata = JSON.parse(localStorage.getItem(CHIAVE_CAMERA) || 'null');
     if (salvata && typeof salvata === 'object') {
-      if (salvata.vista === 'alto') base.vista = 'alto';
       if (typeof salvata.zoom === 'boolean') base.zoom = salvata.zoom;
       if (typeof salvata.segui === 'boolean') base.segui = salvata.segui;
     }
   } catch { /* preferenze non disponibili: valori predefiniti */ }
+  base.vista = vistaIniziale(salvata, schermoLargo());
   try {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches && base.segui) base.segui = false;
   } catch { /* nessun matchMedia */ }
@@ -1661,24 +1927,72 @@ function salvaCamera(ist) {
   } catch { /* la scelta vale solo per questa pagina */ }
 }
 
+/**
+ * I comandi della vista. Sugli schermi larghi si vedono tutti, in colonna. Sul
+ * telefono restano i due più usati (Vista dall'alto e Suoni) più "Altro", che
+ * apre gli altri con l'etichetta scritta accanto all'icona (tabellone.css):
+ * sette icone mute coprivano la cima del tabellone e non si capivano.
+ * L'ordine nel DOM è quello che si vede, così Tab li percorre in fila.
+ */
 function creaComandiCamera(ist) {
   const barra = el('div', 'tab__comandi');
   barra.setAttribute('role', 'group');
   barra.setAttribute('aria-label', 'Vista del tabellone');
-  const pulsante = (chiave, icona, etichetta, azione, premibile) => {
-    const b = el('button', 'tab__comando');
+  const altri = el('div', 'tab__comandi-altri');
+  altri.id = 'tab-comandi-altri';
+  altri.setAttribute('role', 'group');
+  altri.setAttribute('aria-label', 'Altri comandi della vista');
+  const pulsante = (chiave, icona, etichetta, azione, premibile, dove = barra) => {
+    const b = el('button', `tab__comando tab__comando--${chiave}`);
     b.type = 'button';
     b.innerHTML = icona;
+    // Il testo si vede solo nel menu "Altro" del telefono; altrove resta l'icona.
+    b.appendChild(el('span', 'tab__comando-testo', etichetta));
     b.setAttribute('aria-label', etichetta);
     b.title = etichetta;
     if (premibile) b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', azione);
     ist.el[`comando_${chiave}`] = b;
-    barra.appendChild(b);
+    dove.appendChild(b);
     return b;
   };
-  pulsante('sinistra', ICONE_CAMERA.sinistra, 'Gira il tabellone a sinistra', () => gira(ist, 90));
-  pulsante('destra', ICONE_CAMERA.destra, 'Gira il tabellone a destra', () => gira(ist, -90));
+  pulsante('alto', ICONE_CAMERA.alto, 'Vista dall\'alto', () => {
+    ist.camera.vista = ist.camera.vista === 'alto' ? '3d' : 'alto';
+    salvaCamera(ist);
+    misura(ist);
+  }, true);
+  const audio = pulsante('suono', ICONE_CAMERA.suono, 'Suoni', () => {
+    impostaSuoni(!suoniAttivi());
+    audio.setAttribute('aria-pressed', String(suoniAttivi()));
+    if (suoniAttivi()) suoni.moneta();
+  }, true);
+  audio.setAttribute('aria-pressed', String(suoniAttivi()));
+
+  // "Altro": solo sul telefono (sugli schermi larghi il CSS lo nasconde e mostra tutto).
+  const apri = (si) => {
+    barra.classList.toggle('aperta', si);
+    altro.setAttribute('aria-expanded', String(si));
+  };
+  const altro = pulsante('altro', ICONE_CAMERA.altro, 'Altro', () => {
+    apri(altro.getAttribute('aria-expanded') !== 'true');
+  }, false);
+  altro.title = 'Altri comandi della vista';
+  altro.setAttribute('aria-expanded', 'false');
+  altro.setAttribute('aria-controls', altri.id);
+  barra.appendChild(altri);
+  // Si richiude toccando fuori o con Esc (che riporta il focus su "Altro").
+  ascolta(ist, document, 'pointerdown', (e) => {
+    if (altro.getAttribute('aria-expanded') === 'true' && !barra.contains(e.target)) apri(false);
+  });
+  barra.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || altro.getAttribute('aria-expanded') !== 'true') return;
+    e.stopPropagation();
+    apri(false);
+    altro.focus();
+  });
+
+  pulsante('sinistra', ICONE_CAMERA.sinistra, 'Gira il tabellone a sinistra', () => gira(ist, 90), false, altri);
+  pulsante('destra', ICONE_CAMERA.destra, 'Gira il tabellone a destra', () => gira(ist, -90), false, altri);
   pulsante('zoom', ICONE_CAMERA.zoom, 'Avvicina il lato davanti', () => {
     // Vale anche dopo uno zoom fatto con due dita: se si è vicini, si torna lontani.
     ist.camera.zoom = !(fattoreZoom(ist) > 1.05);
@@ -1688,32 +2002,21 @@ function creaComandiCamera(ist) {
     salvaCamera(ist);
     misura(ist);
     centraSuTurno(ist);
-  }, true);
-  pulsante('alto', ICONE_CAMERA.alto, 'Vista dall\'alto', () => {
-    ist.camera.vista = ist.camera.vista === 'alto' ? '3d' : 'alto';
-    salvaCamera(ist);
-    misura(ist);
-  }, true);
+  }, true, altri);
   pulsante('segui', ICONE_CAMERA.segui, 'Segui la pedina di turno', () => {
     ist.camera.segui = !ist.camera.segui;
     salvaCamera(ist);
     applicaCamera(ist);
     ist.chiaveSegui = null;
     if (ist.camera.segui && ist.prec) seguiTurno(ist, contestoDi(ist.prec), 0);
-  }, true);
+  }, true, altri);
   const rapido = pulsante('veloce', ICONE_CAMERA.veloce, 'Animazioni veloci', () => {
     impostaVeloci(!veloci());
     rapido.setAttribute('aria-pressed', String(veloci()));
-    ist.radice.classList.toggle('tab--veloce', veloci());
-  }, true);
+    applicaVeloci(ist);
+  }, true, altri);
   rapido.setAttribute('aria-pressed', String(veloci()));
-  ist.radice.classList.toggle('tab--veloce', veloci());
-  const audio = pulsante('suono', ICONE_CAMERA.suono, 'Suoni', () => {
-    impostaSuoni(!suoniAttivi());
-    audio.setAttribute('aria-pressed', String(suoniAttivi()));
-    if (suoniAttivi()) suoni.moneta();
-  }, true);
-  audio.setAttribute('aria-pressed', String(suoniAttivi()));
+  applicaVeloci(ist);
   return barra;
 }
 
@@ -1792,9 +2095,20 @@ function misura(ist) {
   lato = Math.max(260, Math.floor(lato));
   ist.lato = lato;
   const tab = ist.el.tab;
+  // Pedine e contratti stanno sul piano con `translate` in multipli di --u:
+  // quando la misura cambia devono seguirla subito, come il resto del
+  // tabellone, senza la transizione del cammino.
+  const unita = `${(lato / UNITA_TOTALI).toFixed(3)}px`;
+  const rimisura = ist.unita !== undefined && ist.unita !== unita;
+  ist.unita = unita;
+  if (rimisura) tab.classList.add('tab--rimisura');
   tab.style.setProperty('--lato', `${lato}px`);
-  tab.style.setProperty('--u', `${(lato / UNITA_TOTALI).toFixed(3)}px`);
+  tab.style.setProperty('--u', unita);
   tab.style.setProperty('--scena-alta', `${Math.round(altezzaScena)}px`);
+  if (rimisura) {
+    void tab.offsetWidth; // la nuova misura si applica senza transizione, poi le transizioni tornano
+    tab.classList.remove('tab--rimisura');
+  }
   ist.scenaAlta = altezzaScena;
   // Spostamento verticale della camera: da vicino il bordo davanti resta in fondo alla scena.
   if (alto) ist.su = 0;
@@ -1807,40 +2121,96 @@ function misura(ist) {
   if (zoomAttivo(ist) && !ist.trascinato) centraSuTurno(ist);
 }
 
+/**
+ * I valori della camera da scrivere nel DOM, calcolati senza toccarlo:
+ * lo scorrimento entro i limiti (`pan`, `panY`) e le proprietà CSS già in
+ * forma di testo, più lo stato dei pulsanti (`vista`, `vicino`, `segui`).
+ */
+export function valoriCamera(camera, { lato = 0, larghezza = 0, scenaAlta = 0, zoom = 1 } = {}) {
+  const alto = camera.vista === 'alto';
+  // Di quanto si può scorrere quando il tabellone avvicinato esce dalla scena.
+  const fuori = Math.max(0, (lato * zoom * 1.2 - (larghezza || lato)) / 2);
+  const fuoriY = zoom > 1.02 ? Math.max(0, (lato * zoom * (alto ? 1 : 0.86) - (scenaAlta || lato)) / 2) : 0;
+  const pan = Math.max(-fuori, Math.min(fuori, camera.pan || 0));
+  const panY = Math.max(-fuoriY, Math.min(fuoriY, camera.panY || 0));
+  return {
+    pan,
+    panY,
+    scritti: {
+      '--tilt': `${alto ? 0 : TILT_3D}deg`,
+      '--giro': `${alto ? 0 : camera.giro}deg`,
+      '--zoom': zoom.toFixed(3),
+      '--pan': `${Math.round(pan)}px`,
+      '--pan-y': `${Math.round(panY)}px`,
+      vista: alto ? 'alto' : '3d',
+      vicino: String(zoom > 1.05),
+      segui: String(Boolean(camera.segui)),
+    },
+  };
+}
+
+/** Le sole voci di `dopo` diverse da `prima`: quello che c'è davvero da scrivere. */
+export function soloCambiati(prima, dopo) {
+  const cambiati = {};
+  for (const [nome, valore] of Object.entries(dopo)) {
+    if (!prima || prima[nome] !== valore) cambiati[nome] = valore;
+  }
+  return cambiati;
+}
+
+/**
+ * Raggruppa le chiamate: `fn` gira una volta sola al prossimo fotogramma,
+ * quante che siano le richieste arrivate nel frattempo (un `pointermove` può
+ * scattare più volte per fotogramma).
+ */
+export function unaPerFotogramma(fn, pianifica = (f) => requestAnimationFrame(f)) {
+  let inCoda = false;
+  return () => {
+    if (inCoda) return;
+    inCoda = true;
+    pianifica(() => {
+      inCoda = false;
+      fn();
+    });
+  };
+}
+
+/** Scrive la camera nel DOM: solo le proprietà e gli attributi che sono cambiati. */
 function applicaCamera(ist) {
   const tab = ist.el.tab;
   if (!tab) return;
   const c = ist.camera;
-  const alto = c.vista === 'alto';
-  const zoom = fattoreZoom(ist);
-  const lato = ist.lato || 0;
-  // Di quanto si può scorrere quando il tabellone avvicinato esce dalla scena.
-  const fuori = Math.max(0, (lato * zoom * 1.2 - (ist.larghezza || lato)) / 2);
-  const fuoriY = zoom > 1.02 ? Math.max(0, (lato * zoom * (alto ? 1 : 0.86) - (ist.scenaAlta || lato)) / 2) : 0;
-  c.pan = Math.max(-fuori, Math.min(fuori, c.pan));
-  c.panY = Math.max(-fuoriY, Math.min(fuoriY, c.panY || 0));
-  tab.style.setProperty('--tilt', `${alto ? 0 : TILT_3D}deg`);
-  tab.style.setProperty('--giro', `${alto ? 0 : c.giro}deg`);
-  tab.style.setProperty('--zoom', zoom.toFixed(3));
-  tab.style.setProperty('--pan', `${Math.round(c.pan)}px`);
-  tab.style.setProperty('--pan-y', `${Math.round(c.panY)}px`);
-  tab.dataset.vista = alto ? 'alto' : '3d';
-  tab.classList.toggle('tab--zoom', zoom > 1.05);
+  const v = valoriCamera(c, { lato: ist.lato || 0, larghezza: ist.larghezza, scenaAlta: ist.scenaAlta, zoom: fattoreZoom(ist) });
+  c.pan = v.pan;
+  c.panY = v.panY;
+  const cambiati = soloCambiati(ist.cameraScritta, v.scritti);
+  ist.cameraScritta = v.scritti;
   const premi = (chiave, valore) => {
     const b = ist.el[`comando_${chiave}`];
-    if (b) b.setAttribute('aria-pressed', String(valore));
+    if (b && b.getAttribute('aria-pressed') !== valore) b.setAttribute('aria-pressed', valore);
   };
-  premi('alto', alto);
-  premi('zoom', zoom > 1.05);
-  premi('segui', c.segui);
-  ['sinistra', 'destra', 'segui'].forEach((chiave) => {
-    const b = ist.el[`comando_${chiave}`];
-    if (b) b.disabled = alto;
-  });
+  for (const [nome, valore] of Object.entries(cambiati)) {
+    if (nome.startsWith('--')) {
+      tab.style.setProperty(nome, valore);
+    } else if (nome === 'vista') {
+      const alto = valore === 'alto';
+      tab.dataset.vista = valore;
+      premi('alto', String(alto));
+      ['sinistra', 'destra', 'segui'].forEach((chiave) => {
+        const b = ist.el[`comando_${chiave}`];
+        if (b) b.disabled = alto;
+      });
+    } else if (nome === 'vicino') {
+      tab.classList.toggle('tab--zoom', valore === 'true');
+      premi('zoom', valore);
+    } else if (nome === 'segui') {
+      premi('segui', valore);
+    }
+  }
 }
 
 /** Lato (0 sud, 1 ovest, 2 nord, 3 est) da cui si vede meglio la casella. */
-function latoDi(posizione) {
+export function latoDi(posizione) {
   const p = ((posizione % NUMERO_CASELLE) + NUMERO_CASELLE) % NUMERO_CASELLE;
   if (p === 0) return 0;
   return Math.floor((p - 1) / 10);
@@ -1848,7 +2218,34 @@ function latoDi(posizione) {
 
 const GIRO_PER_LATO = [0, -90, 180, 90];
 
-/** Porta davanti il lato su cui si trova la pedina di turno, lungo la via più breve. */
+/**
+ * Il giro (in gradi) che porta davanti il lato della casella partendo da
+ * `ora`, lungo la via più breve: resta uguale finché la casella è sullo
+ * stesso lato, cambia di un quarto quando la pedina svolta l'angolo.
+ */
+export function giroVerso(ora, posizione) {
+  const meta = GIRO_PER_LATO[latoDi(posizione)];
+  return ora + ((((meta - ora) % 360) + 540) % 360) - 180;
+}
+
+/**
+ * Porta la telecamera sulla casella: se "Segui" è acceso gira fino al suo
+ * lato, e da vicino scorre fino ad averla al centro.
+ */
+function inquadra(ist, posizione) {
+  if (ist.camera.segui && ist.camera.vista !== 'alto') {
+    ist.camera.giro = giroVerso(ist.camera.giro, posizione);
+  }
+  centraSuTurno(ist, posizione);
+  applicaCamera(ist);
+}
+
+/**
+ * Porta davanti il lato su cui si trova la pedina di turno, lungo la via più
+ * breve: serve ai cambi di turno e agli spostamenti senza cammino. Quando la
+ * pedina di turno sta camminando verso quella casella la telecamera la porta
+ * lei, tappa per tappa (avviaPercorso), e qui non si salta all'arrivo.
+ */
 function seguiTurno(ist, { partita, perId }, ritardo) {
   const g = partita.turno ? perId.get(partita.turno.giocatoreId) : null;
   if (!g || g.fallito) return;
@@ -1859,15 +2256,11 @@ function seguiTurno(ist, { partita, perId }, ritardo) {
   if (chiave === ist.chiaveSegui) return;
   ist.chiaveSegui = chiave;
   clearTimeout(ist.timerCamera);
+  const cammino = ist.animazioni.get(g.id);
+  if (cammino && !cammino.annullato && cammino.arrivo === posizione) return;
   ist.timerCamera = setTimeout(() => {
     if (corrente !== ist) return;
-    if (ist.camera.segui && ist.camera.vista !== 'alto') {
-      const meta = GIRO_PER_LATO[latoDi(posizione)];
-      const ora = ist.camera.giro;
-      ist.camera.giro = ora + ((((meta - ora) % 360) + 540) % 360) - 180;
-    }
-    centraSuTurno(ist, posizione);
-    applicaCamera(ist);
+    inquadra(ist, posizione);
   }, ritardo);
 }
 
@@ -1911,9 +2304,20 @@ function trascinamento(ist, scena) {
   let timerRotella = null;
 
   const presa = (si) => {
+    // Lasciando la presa si scrive subito l'ultima posizione, ancora senza transizione.
+    if (!si && ist.inPresa) {
+      applicaCamera(ist);
+      void tab.offsetWidth;
+    }
+    ist.inPresa = si;
     scena.classList.toggle('in-trascinamento', si);
     tab.classList.toggle('tab--in-presa', si);
   };
+  // Trascinando e pizzicando i `pointermove` arrivano più fitti dei fotogrammi:
+  // la camera si scrive una volta sola per fotogramma.
+  const ridisegna = unaPerFotogramma(() => {
+    if (corrente === ist) applicaCamera(ist);
+  });
   const dueDita = () => {
     const [a, b] = [...punti.values()];
     return { distanza: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
@@ -1954,7 +2358,7 @@ function trascinamento(ist, scena) {
       impostaZoom(ist, pizzico.zoom * (ora.distanza / pizzico.distanza));
       ist.camera.pan = pizzico.pan + (ora.cx - pizzico.cx);
       ist.camera.panY = pizzico.panY + (ora.cy - pizzico.cy);
-      applicaCamera(ist);
+      ridisegna();
       return;
     }
     if (!giro || giro.id !== e.pointerId) return;
@@ -1972,7 +2376,7 @@ function trascinamento(ist, scena) {
     } else {
       ist.camera.giro = giro.giro + giro.verso * dx * giro.gradiPerPx;
     }
-    applicaCamera(ist);
+    ridisegna();
   });
 
   const fine = (e) => {

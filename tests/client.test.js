@@ -293,7 +293,7 @@ test('app.giocaQui: una scheda risponde "sto giocando io" solo se è collegata c
 test('app.toastPerEvento: nuovo host, abbandono d\'ufficio e scambio scaduto', { skip: SALTA }, async () => {
   const app = await C.carica('app.js');
   const host = { tipo: 'host', giocatoreId: 'b2', testo: 'Bruno è il nuovo host della stanza: Anna ha perso la connessione', dati: { giocatoreId: 'b2', precedenteId: 'a1' } };
-  assert.match(app.toastPerEvento(host, null, 'b2').testo, /Ora sei tu l'host/);
+  assert.match(app.toastPerEvento(host, null, 'b2').testo, /Ora la stanza la guidi tu/);
   assert.equal(app.toastPerEvento(host, null, 'c3'), null, 'gli altri lo leggono nella cronaca');
   const assente = { tipo: 'abbandono', giocatoreId: 'a1', testo: 'Anna non rientra da troppo tempo ed esce dalla partita', dati: { motivo: 'assente' } };
   assert.equal(app.toastPerEvento(assente, null, 'b2').livello, 'avviso');
@@ -353,7 +353,7 @@ test('pannelli.testoEvento: gli eventi nuovi hanno un testo anche senza quello d
   assert.equal(d.haAbbandonato(esce('assente'), 'a1'), true);
   assert.equal(d.haAbbandonato(esce('debito'), 'a1'), false, 'chi non salda un debito in tempo fa bancarotta');
   assert.equal(d.haAbbandonato(esce(null), 'b2'), false);
-  assert.match(pn.testoEvento({ tipo: 'host', giocatoreId: 'a1', dati: {} }, p), /nuovo host/);
+  assert.match(pn.testoEvento({ tipo: 'host', giocatoreId: 'a1', dati: {} }, p), /la guida Anna/);
 });
 
 test('tabellone.calcolaPercorso: la pedina fa la strada vera, lancio e poi carta, mai all\'indietro per sbaglio', { skip: SALTA }, async () => {

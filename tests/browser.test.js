@@ -248,6 +248,8 @@ const PROSSIMA_MOSSA = `(() => {
     return e && e.getAttribute('aria-disabled') !== 'true' && !e.disabled && e.getClientRects().length ? sel : null;
   };
   if (document.querySelector('#pannelli').classList.contains('pn-attesa')) return null;
+  // Una finestra che sta uscendo (150 ms) non si tocca: si aspetta il giro dopo.
+  if (document.querySelector('dialog[open].dlg--uscita')) return null;
   const d = document.querySelector('dialog[open]');
   const tipo = d ? d.className : '';
   if (/dlg--finePartita/.test(tipo)) return null;

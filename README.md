@@ -59,7 +59,8 @@ Amici sulla stessa rete:   http://192.168.1.20:3000
 ```
 
 Apri l'indirizzo nel browser, scrivi il tuo nome e premi **Crea una stanza**.
-Per fermare il server premi `Ctrl+C`.
+Per fermare il server premi `Ctrl+C`: prima di chiudersi salva le partite in
+corso (lo fa anche se chiudi la finestra del terminale).
 
 Di norma il server accetta connessioni da tutta la rete locale (`HOST=0.0.0.0`):
 serve per giocare con gli amici sullo stesso Wi-Fi, ma su una rete pubblica
@@ -191,12 +192,45 @@ poi gli altri in ordine di punteggio. Chi pareggia rilancia, ma solo contro chi
 ha fatto il suo stesso punteggio e solo per i posti in palio: se Bruno, Carla e
 Dario fanno tutti 5 dietro ad Anna, rilanciano solo loro tre per il 2°, 3° e 4°
 posto, e se Bruno e Carla pareggiano di nuovo rilanciano solo loro due. Si va
-avanti finché l'ordine è completo. Una finestra **Chi comincia?** mostra a
-tutti i lanci e i posti provvisori.
+avanti finché l'ordine è completo. I dadi si lanciano dal pannello del turno
+(o toccandoli sul tabellone), senza finestre davanti; i lanci e i posti
+provvisori si vedono nella finestra **Chi comincia?**, che si apre da «Vedi i
+lanci».
 
 Chi non lancia entro 60 secondi, o è disconnesso da più di 45, lancia in
 automatico (lo fa il gioco al posto suo). Chi abbandona in questa fase esce
 dall'ordine e le sue proprietà tornano alla banca, senza aste.
+
+## Durante la partita
+
+- **Il pannello del turno** mostra solo quello che si può fare in quel
+  momento. Fuori dal proprio turno restano «Proponi scambio» e «Abbandona la
+  partita», più una riga che dice chi si sta aspettando.
+- **Notifiche.** Compare una notifica solo per quello che non si vede già
+  altrove: niente avviso per il cambio di turno, per chi entra, per una
+  proposta di scambio (è nel pannello), per il proprio debito o la propria
+  bancarotta (c'è la finestra). Sul telefono se ne vedono al massimo due, sul
+  computer tre, e restano leggibili anche sopra una finestra aperta.
+- **Sigle.** Pedine, gettoni dei proprietari e pannelli usano la stessa sigla:
+  l'iniziale del nome, oppure due caratteri se due giocatori hanno la stessa
+  iniziale (Dana e Dario diventano D1 e D2).
+- **Asta.** Chi non ha abbastanza denaro per rilanciare vede solo «Passa».
+  Quando l'asta finisce la finestra dice per un paio di secondi com'è andata
+  («Aggiudicata a Bruno») e poi si chiude da sola.
+- **Bancarotta.** A chi fallisce una finestra spiega che per lui la partita
+  finisce lì e che può restare a guardare.
+- **Come si gioca.** La finestra «Regole» ha in cima un riassunto in sette
+  righe per chi non ha mai giocato.
+
+## Fine partita e rivincita
+
+Quando resta un solo giocatore il tabellone festeggia il vincitore e dopo un
+paio di secondi si apre la classifica. Da lì chiunque sia ancora collegato,
+anche chi ha fatto bancarotta, può premere **Rivincita**: la stanza non si
+chiude e tutti i collegati tornano in sala d'attesa con lo stesso codice, gli
+stessi nomi e colori e le regole della partita appena finita; chi era
+scollegato esce dalla stanza. Poi chi guida la stanza avvia come sempre. Se
+nessuno preme «Rivincita» la stanza si chiude 30 secondi dopo la fine.
 
 ## Metterlo online (senza tenere acceso il computer)
 
@@ -295,6 +329,13 @@ saltato se Chrome non è installato. Non guarda però se il tabellone è bello:
 colori, animazioni, suoni e i gesti con le dita su un telefono vero vanno
 ancora provati a mano. Per saltarlo: `npm run test:veloce`.
 
+I quattro file `tests/revisione-*.test.js` coprono le correzioni della
+revisione di prestazioni ed estetica, uno per zona: server (rivincita, cronaca
+inviata solo per le novità, salvataggio solo se qualcosa è cambiato, arresto
+pulito), tabellone, sala d'attesa e finestre/pannelli. Molti controllano che
+una regola CSS ci sia o non ci sia più: dicono che la correzione è al suo
+posto, non che a schermo si veda bene.
+
 Per un solo file: `node --test tests/motore-affitti.test.js`.
 
 Su GitHub gli stessi test partono da soli a ogni push, con Node 20 e 22
@@ -336,6 +377,9 @@ Il gioco segue il regolamento classico dell'edizione italiana, in euro.
   Prima di spendere il gioco chiede conferma: il primo clic su «Casa» o
   «Albergo» mostra cosa si costruisce, quanto costa e quanto denaro resta, e
   si costruisce solo premendo «Conferma».
+  Anche vendere una costruzione e ipotecare vogliono due tocchi: il primo
+  trasforma il pulsante in «Conferma», che torna com'era dopo 4 secondi se non
+  lo si preme.
   Nelle regole della partita si può scegliere la variante **Solo dove
   ti fermi**: si costruisce su un colore solo nel turno in cui la propria
   pedina si ferma su una sua casella (e sempre solo con il gruppo completo).
@@ -445,7 +489,7 @@ servirebbero account o un servizio di protezione davanti.
 | Stanza creata in cui non è mai entrato nessuno | 2 minuti |
 | Tutti i giocatori scollegati (sala d'attesa o partita) | 10 minuti |
 | Sala d'attesa con un solo giocatore, senza che succeda niente | 30 minuti |
-| Partita finita | 30 secondi (subito, se escono tutti) |
+| Partita finita | 30 secondi (subito, se escono tutti); non si chiude se qualcuno chiede la rivincita |
 | Nessun cambiamento, in qualunque stato | 2 ore |
 | Partita ripristinata dal salvataggio in cui non rientra nessuno | 2 ore |
 
@@ -459,12 +503,15 @@ com'era per 10 minuti.
 Tutto il gioco si usa da tastiera. Il primo Tab porta a "Salta al contenuto
 principale" (all'apertura della pagina il focus non viene spostato); il tabellone è un unico punto di sosta e ci si muove con le
 frecce (Home, Fine, Pagina su/giù per saltare), Invio o Spazio aprono il
-contratto della casella. Le finestre di dialogo trattengono il focus, si
-chiudono con Esc e lo restituiscono al pulsante da cui sono partite. I pulsanti
+contratto della casella. Quando il focus non è su un pulsante o su un campo e
+non c'è una finestra aperta, Invio fa la mossa principale del turno (lancia i
+dadi, finisci il turno). Le finestre di dialogo trattengono il focus, si
+chiudono con Esc e lo restituiscono al pulsante da cui sono partite. Con le
+dita i pulsanti sono alti almeno 44 pixel. I pulsanti
 non disponibili restano raggiungibili e spiegano perché non si possono usare.
 Proprietari e ipoteche si distinguono anche senza il colore. L'interfaccia ha
-un solo tema (il tavolo verde) e rispetta la riduzione delle animazioni e
-l'alto contrasto.
+un solo tema (il tavolo verde) e rispetta la riduzione delle animazioni (gli
+spostamenti spariscono, restano brevi dissolvenze) e l'alto contrasto.
 
 ## Il tabellone 3D
 

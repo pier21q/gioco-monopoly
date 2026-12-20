@@ -153,18 +153,26 @@ test('disconnessione: un debitore assente troppo a lungo viene dichiarato in ban
   }
 });
 
-test('stato per i client: log accorciato negli aggiornamenti, completo per chi entra o si riconnette', () => {
+test('stato per i client: negli aggiornamenti solo gli eventi nuovi, cronaca completa per chi entra o si riconnette', () => {
   const { stanza } = stanzaAvviata();
   try {
     const evento = (i) => ({ t: H.ORA_FISSA(), tipo: 'turno', giocatoreId: null, testo: `evento ${i}`, dati: {} });
     stanza.stato = H.modifica(stanza.stato, (s) => { s.log = Array.from({ length: 80 }, (_, i) => evento(i)); });
+    // Fin qui tutto diffuso ai client; poi succedono altre tre cose.
+    stanze.diffondiAggiornamento(stanza, []);
+    stanza.stato = H.modifica(stanza.stato, (s) => { s.log.push(evento(80), evento(81), evento(82)); });
     const breve = stanze.statoPerClient(stanza);
+    const coda = stanze.statoPerClient(stanza, { coda: true });
     const completo = stanze.statoPerClient(stanza, { completo: true });
-    assert.equal(breve.log.length, 30);
-    assert.equal(breve.log.at(-1).testo, 'evento 79', 'il log breve contiene gli eventi più recenti');
-    assert.equal(completo.log.length, 80);
+    assert.deepEqual(breve.log.map((e) => e.testo), ['evento 80', 'evento 81', 'evento 82'], 'il log breve contiene solo gli eventi non ancora diffusi');
+    assert.equal(breve.logSoloNuovi, true);
+    assert.equal(coda.log.length, 30, 'la coda è fatta dagli ultimi LOG_BREVE eventi');
+    assert.equal(coda.log.at(-1).testo, 'evento 82');
+    assert.equal(coda.logSoloNuovi, undefined);
+    assert.equal(completo.log.length, 83);
+    assert.equal(completo.logSoloNuovi, undefined);
     assert.equal('mazzi' in breve || 'mazzi' in completo, false);
-    assert.equal(stanza.stato.log.length, 80, 'lo stato della stanza non viene accorciato');
+    assert.equal(stanza.stato.log.length, 83, 'lo stato della stanza non viene accorciato');
   } finally {
     stanze.azzera();
   }
