@@ -76,6 +76,8 @@ const DURATA_DADI = 720;                // ms dell'animazione di lancio
 const DURATA_IMPORTO = 1700;            // ms dell'importo che sale sopra la pedina (volo-sale in tabellone.css)
 const MARGINE_ATTERRAGGIO = 220;        // ms dopo l'ultima tappa, prima delle conseguenze
 const DURATA_CARTA_VISIBILE = 8000;     // ms prima che la carta pescata torni via da sola
+const PAUSA_CARTA = 2800;               // ms per leggere la carta prima che la pedina riparte verso la casella indicata
+const PAUSA_CARTA_VELOCE = 1700;        // la stessa pausa con "Animazioni veloci": leggere serve comunque
 const USCITA_CARTA = 200;               // ms dell'uscita della carta (carta-via in tabellone.css)
 const USCITA_TIMBRO = 200;              // ms con cui il timbro "Ipotecata" se ne va (timbro-via)
 const USCITA_PEDINA = 420;              // ms dell'uscita di scena di chi fallisce (pedina-esce)
@@ -784,6 +786,8 @@ function applica(ist, partita, { iniziale }) {
   }
   const giocatori = Array.isArray(partita.giocatori) ? partita.giocatori : [];
   const perId = new Map(giocatori.map((g) => [g.id, g]));
+  // Quando si gira ogni carta lo decide il percorso della pedina (aggiornaPedine).
+  ist.carteAlle = null;
   // Le stesse sigle dei pannelli: due nomi con la stessa iniziale restano distinti.
   const sigle = sigleGiocatori(giocatori);
   const ctx = { partita, giocatori, perId, sigle };
@@ -1303,9 +1307,13 @@ function aggiornaPedine(ist, { partita, giocatori, perId, sigle }, iniziale_, ri
       }
       return;
     }
-    const percorso = calcolaPercorso(da, a, gPrec, g, partita.log);
-    if (g.inPrigione && !gPrec.inPrigione) arresta(ist, pedina, ritardo);
-    avviaPercorso(ist, g.id, pedina, percorso, finale, ritardo, a);
+    const tratti = trattiPercorso(da, a, gPrec, g, partita.log);
+    const tempi = tempiPercorso(tratti, { ritardo, veloce: veloci() });
+    // La carta si gira quando la pedina arriva sulla sua casella, e la pedina
+    // riparte solo dopo la pausa per leggerla (vedi aggiornaCarta).
+    if (tempi.carte.length) ist.carteAlle = tempi.carte.map((ms) => performance.now() + ms);
+    if (g.inPrigione && !gPrec.inPrigione) arresta(ist, pedina, tempi.inizio[tempi.inizio.length - 1]);
+    avviaPercorso(ist, g.id, pedina, tratti, finale, tempi, a);
   });
 }
 
@@ -1340,20 +1348,63 @@ function movimentiDalLog(log, id, da, a) {
  */
 export function calcolaPercorso(da, a, gPrec, g, log) {
   if (g.inPrigione && !gPrec.inPrigione) return []; // "In prigione!": salto diretto
+  const passi = trattiPercorso(da, a, gPrec, g, log).flatMap((t) => t.passi);
+  passi.pop(); // l'arrivo è la posizione a riposo: non è una tappa intermedia
+  return passi;
+}
+
+/** Le caselle di un movimento della cronaca, arrivo compreso. */
+function caselleDi(m) {
   const passi = [];
-  const mosse = movimentiDalLog(log, g.id, da, a);
-  if (mosse) {
-    mosse.forEach((m, k) => {
-      const verso = m.passi > 0 ? 1 : -1;
-      const quanti = Math.min(NUMERO_CASELLE, Math.abs(m.passi));
-      for (let n = 1; n <= quanti; n += 1) {
-        passi.push((((m.da + verso * n) % NUMERO_CASELLE) + NUMERO_CASELLE) % NUMERO_CASELLE);
-      }
-      // L'arrivo dell'ultimo movimento è la posizione a riposo: non è una tappa intermedia.
-      if (k === mosse.length - 1) passi.pop();
-    });
-    return passi;
+  const verso = m.passi > 0 ? 1 : -1;
+  const quanti = Math.min(NUMERO_CASELLE, Math.abs(m.passi));
+  for (let n = 1; n <= quanti; n += 1) {
+    passi.push((((m.da + verso * n) % NUMERO_CASELLE) + NUMERO_CASELLE) % NUMERO_CASELLE);
   }
+  return passi;
+}
+
+/**
+ * "Andate in prigione" pescata da una carta: il movimento del lancio che ha
+ * portato `id` sulla casella della carta (null se era già lì), oppure
+ * undefined se in prigione non ci è finito per una carta.
+ */
+function prigionePerCarta(log, id, da) {
+  if (!Array.isArray(log)) return undefined;
+  let k = log.length - 1;
+  while (k >= 0 && !(log[k] && log[k].tipo === 'prigione' && log[k].giocatoreId === id)) k -= 1;
+  if (k < 0 || !log[k].dati || log[k].dati.motivo !== 'carta') return undefined;
+  for (k -= 1; k >= 0; k -= 1) {
+    const e = log[k];
+    if (!e || e.giocatoreId !== id) continue;
+    if (e.tipo === 'carta') continue;
+    if (e.tipo !== 'movimento') return null;
+    const d = e.dati || {};
+    return d.da === da && Number.isInteger(d.passi) && d.passi !== 0 ? d : null;
+  }
+  return null;
+}
+
+/**
+ * Il percorso diviso in tratti: [{ passi, carta }], dove `passi` sono le
+ * caselle del tratto, arrivo compreso (l'ultima dell'ultimo tratto è `a`), e
+ * `carta: true` segna il tratto voluto da una carta Imprevisti o Probabilità.
+ * Prima di un tratto così la pedina si ferma: si gira la carta, si lascia il
+ * tempo di leggerla, e solo dopo la pedina va verso la casella indicata.
+ * Senza la pausa lancio e carta diventavano una corsa sola e non si capiva
+ * perché la pedina andasse fin lì.
+ */
+export function trattiPercorso(da, a, gPrec, g, log) {
+  if (g.inPrigione && !gPrec.inPrigione) {
+    const lancio = prigionePerCarta(log, g.id, da);
+    if (lancio === undefined) return [{ passi: [a], carta: false }]; // casella o tre doppi: salto diretto
+    const tratti = lancio ? [{ passi: caselleDi(lancio), carta: false }] : [];
+    tratti.push({ passi: [a], carta: true });
+    return tratti;
+  }
+  const mosse = movimentiDalLog(log, g.id, da, a);
+  if (mosse) return mosse.map((m) => ({ passi: caselleDi(m), carta: m.causa === 'carta' }));
+  const passi = [];
   const avanti = (a - da + NUMERO_CASELLE) % NUMERO_CASELLE;
   if (avanti > 28) {
     const indietro = NUMERO_CASELLE - avanti;
@@ -1361,7 +1412,45 @@ export function calcolaPercorso(da, a, gPrec, g, log) {
   } else {
     for (let k = 1; k < avanti; k += 1) passi.push((da + k) % NUMERO_CASELLE);
   }
-  return passi;
+  passi.push(a);
+  return [{ passi, carta: false }];
+}
+
+/** Quanto resta ferma la pedina, con la carta girata, prima di ripartire. */
+export function pausaCarta(veloce) {
+  return veloce ? PAUSA_CARTA_VELOCE : PAUSA_CARTA;
+}
+
+/**
+ * Gli orari di un percorso a tratti, in ms dall'adesso:
+ *   - `passi[i]`: quanto dura un passo nel tratto i (ogni tratto ha il suo
+ *     ritmo: un "Andate fino al Via" non accelera i passi del lancio);
+ *   - `inizio[i]`: quando parte il tratto i;
+ *   - `carte`: quando si gira la carta di ogni tratto voluto da una carta,
+ *     cioè appena la pedina è ferma sulla casella della carta;
+ *   - `pausa`: quanto la pedina aspetta, con la carta girata, prima di ripartire;
+ *   - `fine`: quando tutto è fermo (atterraggio compreso): fino ad allora
+ *     aspettano finestre, importi e testo al centro.
+ */
+export function tempiPercorso(tratti, { ritardo = 0, veloce = false } = {}) {
+  const fattore = veloce ? FATTORE_VELOCE : 1;
+  const pausa = pausaCarta(veloce);
+  const passi = [];
+  const inizio = [];
+  const carte = [];
+  let t = ritardo || 0;
+  for (const tratto of tratti) {
+    if (tratto.carta) {
+      carte.push(t);
+      t += pausa;
+    }
+    const tappe = Math.max(1, tratto.passi.length);
+    const passo = Math.max(PASSO_MIN * fattore, Math.min(PASSO_MAX * fattore, (DURATA_MAX_PERCORSO * fattore) / tappe));
+    passi.push(passo);
+    inizio.push(t);
+    t += tappe * passo;
+  }
+  return { passi, inizio, carte, pausa, fine: t + tempiScena(veloce).margine };
 }
 
 function attendi(ms) {
@@ -1374,36 +1463,48 @@ function attendi(ms) {
  * ogni tappa: gira quando cambia lato e, da vicino, la tiene al centro; così
  * non arriva sulla casella d'arrivo prima della pedina.
  */
-async function avviaPercorso(ist, id, pedina, intermedie, finale, ritardo, arrivo) {
+async function avviaPercorso(ist, id, pedina, tratti, finale, tempi, arrivo) {
   const vecchio = ist.animazioni.get(id);
   if (vecchio) vecchio.annullato = true;
   const token = { annullato: false, finale, arrivo };
   ist.animazioni.set(id, token);
 
-  const tappe = intermedie.length + 1;
-  const fattore = veloci() ? FATTORE_VELOCE : 1;
-  const passo = Math.max(PASSO_MIN * fattore, Math.min(PASSO_MAX * fattore, (DURATA_MAX_PERCORSO * fattore) / tappe));
-  // Chi aspetta la fine del movimento (finestre, messaggi) conta anche l'atterraggio.
-  prolungaAttesa(ist, (ritardo || 0) + tappe * passo + tempiScena(veloci()).margine);
+  // Chi aspetta la fine del movimento (finestre, messaggi) conta anche la
+  // pausa sulla carta e l'atterraggio.
+  prolungaAttesa(ist, tempi.fine);
   pedina.classList.add('in-cammino');
+  const fermo = () => token.annullato || corrente !== ist;
   try {
-    if (ritardo) await attendi(ritardo);
-    for (const indice of intermedie) {
-      if (token.annullato || corrente !== ist) return;
-      posiziona(pedina, centroCasella(indice), passo * 0.9);
-      // Mentre si gira il tabellone con le dita la vista resta a chi la sta muovendo.
-      if (ist.seguita === id && !ist.inPresa) inquadra(ist, indice);
-      saltella(pedina, passo);
-      suoni.passo();
-      await attendi(passo);
+    if (tempi.inizio[0] && !tratti[0].carta) await attendi(tempi.inizio[0]);
+    for (let i = 0; i < tratti.length; i += 1) {
+      const tratto = tratti[i];
+      const passo = tempi.passi[i];
+      const ultimoTratto = i === tratti.length - 1;
+      if (tratto.carta) {
+        // La carta si è appena girata (aggiornaCarta): la pedina aspetta che si legga.
+        const prima = i === 0 ? tempi.inizio[0] : tempi.pausa;
+        await attendi(prima);
+      }
+      for (let k = 0; k < tratto.passi.length; k += 1) {
+        if (fermo()) return;
+        const indice = tratto.passi[k];
+        const arrivoDelTratto = k === tratto.passi.length - 1;
+        const riposo = ultimoTratto && arrivoDelTratto;
+        posiziona(pedina, riposo ? token.finale : centroCasella(indice), passo * 0.9);
+        if (riposo) {
+          if (ist.seguita === id && Number.isInteger(arrivo)) inquadra(ist, arrivo);
+        } else if (ist.seguita === id && !ist.inPresa) {
+          // Mentre si gira il tabellone con le dita la vista resta a chi la sta muovendo.
+          inquadra(ist, indice);
+        }
+        saltella(pedina, passo);
+        if (!arrivoDelTratto) suoni.passo();
+        await attendi(passo);
+      }
+      if (fermo()) return;
+      // Anche sulla casella della carta la pedina atterra: lì si ferma davvero.
+      atterra(pedina);
     }
-    if (token.annullato || corrente !== ist) return;
-    posiziona(pedina, token.finale, passo * 0.9);
-    if (ist.seguita === id && Number.isInteger(arrivo)) inquadra(ist, arrivo);
-    saltella(pedina, passo);
-    await attendi(passo);
-    if (token.annullato || corrente !== ist) return;
-    atterra(pedina);
   } finally {
     if (ist.animazioni.get(id) === token) {
       ist.animazioni.delete(id);
@@ -1646,6 +1747,7 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
     // Nuovo lancio o nuovo turno: la carta ancora sul tavolo esce, non sparisce di colpo.
     nascondiCarta(ist, !iniziale_);
     clearTimeout(ist.timerCarta);
+    annullaCartePrima(ist);
     ist.cartaInArrivo = false;
     ist.el.mazzoP.classList.remove('svuotato');
     ist.el.mazzoI.classList.remove('svuotato');
@@ -1657,8 +1759,24 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
   const chiave = `${mostra.t}|${dati.carta.id || ''}|${mostra.giocatoreId}`;
   if (chiave === ist.chiaveCarta && (!carta.hidden || ist.cartaInArrivo || ist.cartaRiposta === chiave)) return;
   ist.chiaveCarta = chiave;
-  // La carta si gira quando la pedina è arrivata sulla casella, non prima.
-  const ritardo = iniziale_ ? 0 : attesa();
+  // La carta si gira quando la pedina è arrivata sulla sua casella, non prima.
+  // Se la carta sposta la pedina, l'orario lo dà il percorso (`ist.carteAlle`):
+  // la carta si legge mentre la pedina è ferma, e solo dopo la pedina riparte.
+  // Altrimenti si aspetta la fine del movimento, come per ogni conseguenza.
+  const orari = iniziale_ ? [] : (ist.carteAlle || []);
+  const fra = (quando) => Math.max(0, Math.round(quando - performance.now()));
+  // Carte pescate una dopo l'altra nello stesso lancio ("tre passi indietro"
+  // può portare su Probabilità): ognuna si gira alla sua fermata.
+  const prima = iniziale_ ? [] : cartePrecedenti(partita, ev.indice, mostra.giocatoreId);
+  annullaCartePrima(ist);
+  prima.forEach((quale, j) => {
+    if (orari[j] === undefined) return;
+    ist.timerCartePrima.push(setTimeout(() => {
+      if (corrente === ist && ist.chiaveCarta === chiave) rivela(quale);
+    }, fra(orari[j])));
+  });
+  const mio = orari[prima.length];
+  const ritardo = iniziale_ ? 0 : (mio !== undefined ? fra(mio) : attesa());
   clearTimeout(ist.timerCarta);
   if (ritardo > 0) {
     ist.cartaInArrivo = true;
@@ -1671,19 +1789,21 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
   }
   rivela();
 
-  function rivela() {
-
+  function rivela(quale = mostra) {
+  const dati = quale.dati;
+  const mazzo = dati.mazzo === 'imprevisti' ? 'imprevisti' : 'probabilita';
   carta.dataset.mazzo = mazzo;
   ist.el.cartaGlifo.textContent = mazzo === 'probabilita' ? '?' : '!';
   ist.el.cartaMazzo.textContent = NOMI_MAZZO[mazzo];
   ist.el.cartaTesto.textContent = dati.carta.testo || '';
-  const chi = perId.get(mostra.giocatoreId);
+  const chi = perId.get(quale.giocatoreId);
   ist.el.cartaChi.textContent = chi ? (chi.id === ist.mioId ? 'L\'hai pescata tu' : `Pescata da ${chi.nome}`) : '';
   carta.setAttribute('aria-label', `Carta ${NOMI_MAZZO[mazzo]} pescata`);
   ist.el.mazzoP.classList.toggle('svuotato', mazzo === 'probabilita');
   ist.el.mazzoI.classList.toggle('svuotato', mazzo === 'imprevisti');
   clearTimeout(ist.timerEsceCarta); // un'uscita ancora in corso riguardava la carta di prima
   carta.hidden = false;
+  centraSuCarta(ist);
   carta.classList.remove('pescata', 'in-uscita');
   if (!iniziale_ && animazioniAttive(ist)) {
     void carta.offsetWidth;
@@ -1704,7 +1824,28 @@ function aggiornaCarta(ist, { partita, perId }, iniziale_) {
     nascondiCarta(ist, true);
     ist.el.mazzoP.classList.remove('svuotato');
     ist.el.mazzoI.classList.remove('svuotato');
+    // Letta la carta la vista torna sulla pedina di turno, se non sta già
+    // camminando (in quel caso la segue il cammino) e nessuno sta girando il tabellone.
+    if (!ist.inPresa && !ist.animazioni.get(ist.seguita)) centraSuTurno(ist);
   }
+}
+
+/** Le carte pescate da `id` nello stesso lancio, prima di quella all'indice `fino`. */
+function cartePrecedenti(partita, fino, id) {
+  const log = Array.isArray(partita.log) ? partita.log : [];
+  const prima = [];
+  for (let k = fino - 1; k >= 0; k -= 1) {
+    const e = log[k];
+    if (!e) continue;
+    if (e.tipo === 'dadi' || e.tipo === 'turno') break;
+    if (e.tipo === 'carta' && e.giocatoreId === id && e.dati && e.dati.carta) prima.unshift(e);
+  }
+  return prima;
+}
+
+function annullaCartePrima(ist) {
+  for (const t of ist.timerCartePrima || []) clearTimeout(t);
+  ist.timerCartePrima = [];
 }
 
 /**
@@ -2283,6 +2424,18 @@ function centraSuTurno(ist, posizione) {
   ist.camera.pan = -(ruotato / UNITA_TOTALI) * ist.lato * zoom * 1.15;
   // Il bordo davanti (dove sta la pedina) resta dentro la scena a ogni zoom.
   ist.camera.panY = Math.min(0, (ist.scenaAlta || ist.lato) / 2 - (ist.su || 0) - ist.lato * BORDO_DAVANTI * zoom);
+  applicaCamera(ist);
+}
+
+/**
+ * La carta pescata sta al centro del tabellone. Da vicino (il telefono) la
+ * vista è sulla pedina, e la carta finiva tagliata sul bordo: quando si gira,
+ * la vista si sposta al centro, così si legge intera. Riparte poi dietro alla
+ * pedina al primo passo, o quando la carta viene riposta.
+ */
+function centraSuCarta(ist) {
+  if (ist.inPresa || fattoreZoom(ist) <= 1.05 || ist.camera.vista === 'alto') return;
+  ist.camera.pan = 0;
   applicaCamera(ist);
 }
 

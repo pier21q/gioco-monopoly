@@ -99,7 +99,9 @@ test('T2 «Animazioni veloci»: dadi, importo e margine si accorciano dello stes
   // Niente più durate fisse nei punti segnalati.
   assert.doesNotMatch(CODICE, /DURATA_DADI - 40|lanciati \? DURATA_DADI/, 'i dadi non usano più la durata fissa');
   assert.doesNotMatch(corpoDi('avviaPercorso'), /\+ 220\)/, 'il margine d\'atterraggio non è più fisso');
-  assert.match(corpoDi('avviaPercorso'), /tempiScena\(veloci\(\)\)\.margine/);
+  // Il margine lo mette `tempiPercorso`, che dà a `avviaPercorso` la fine di tutto il movimento.
+  assert.match(corpoDi('tempiPercorso'), /fine: t \+ tempiScena\(veloce\)\.margine/);
+  assert.match(corpoDi('avviaPercorso'), /prolungaAttesa\(ist, tempi\.fine\)/);
   assert.match(corpoDi('mostraMovimentiDenaro'), /tempiScena\(veloci\(\)\)\.importo/);
 });
 
@@ -132,7 +134,7 @@ test('T3 telecamera: segue la pedina tappa per tappa e gira quando cambia lato',
 
   // Il cammino inquadra a ogni tappa e all'arrivo; seguiTurno non salta alla casella d'arrivo.
   const cammino = corpoDi('avviaPercorso');
-  assert.match(cammino, /for \(const indice of intermedie\) \{[\s\S]*?inquadra\(ist, indice\);[\s\S]*?await attendi\(passo\);/);
+  assert.match(cammino, /for \(let k = 0; k < tratto\.passi\.length; k \+= 1\) \{[\s\S]*?inquadra\(ist, indice\);[\s\S]*?await attendi\(passo\);/);
   assert.match(cammino, /inquadra\(ist, arrivo\)/);
   assert.match(corpoDi('seguiTurno'), /cammino && !cammino\.annullato && cammino\.arrivo === posizione\) return;/);
   assert.match(corpoDi('inquadra'), /giroVerso\(ist\.camera\.giro, posizione\)[\s\S]*centraSuTurno\(ist, posizione\)/);
@@ -460,4 +462,69 @@ test('T17 pulizia: i fotogrammi doppi sono definiti una volta sola (quella che v
     assert.ok(m, `${sel} ha la sua curva`);
     assert.ok(Number(m[2]) > 1 && Number(m[2]) <= 1.25, `${sel}: rimbalzo attenuato (${m[2]}, era 1.5 o più)`);
   }
+});
+
+// --- T18: la carta si legge prima che la pedina riparte ----------------------------
+
+test('T18 carta che sposta la pedina: prima si gira la carta, dopo qualche secondo la pedina va alla casella', { skip: SALTA }, async () => {
+  const t = await modulo();
+  const H = require('./aiuti');
+  const CARTE = require('../server/gioco/carte');
+  const { A } = H.ID;
+  const libero = { inPrigione: false };
+  const g = { id: A, inPrigione: false };
+  const inCima = (stato, mazzo, tipo) => {
+    const carta = CARTE[mazzo === 'imprevisti' ? 'IMPREVISTI' : 'PROBABILITA'].find((c) => c.effetto.tipo === tipo);
+    return H.modifica(stato, (x) => { x.mazzi[mazzo] = [carta.id, ...x.mazzi[mazzo].filter((id) => id !== carta.id)]; });
+  };
+
+  // Lancio 3+2 da 2 su Imprevisti (7) con in cima una carta "Andate fino a…": due tratti.
+  const r = H.arrivaSu(inCima(H.nuovaPartita(2), 'imprevisti', 'vaiA'), A, 7, 3, 2);
+  const arrivo = r.stato.giocatori.find((x) => x.id === A).posizione;
+  assert.notEqual(arrivo, 7, 'la carta ha spostato la pedina');
+  const tratti = t.trattiPercorso(2, arrivo, libero, g, r.stato.log);
+  assert.equal(tratti.length, 2);
+  assert.deepEqual(tratti[0], { passi: [3, 4, 5, 6, 7], carta: false }, 'il lancio porta fin sulla casella della carta');
+  assert.equal(tratti[1].carta, true, 'il secondo tratto lo vuole la carta');
+  assert.equal(tratti[1].passi.at(-1), arrivo);
+
+  // Gli orari: la carta si gira all'arrivo sulla sua casella, la pedina riparte dopo la pausa.
+  const tempi = t.tempiPercorso(tratti, { ritardo: 700 });
+  const arrivoSullaCarta = 700 + tratti[0].passi.length * tempi.passi[0];
+  assert.deepEqual(tempi.carte, [arrivoSullaCarta]);
+  assert.equal(tempi.inizio[1], arrivoSullaCarta + tempi.pausa, 'la pedina resta ferma per tutta la pausa');
+  assert.ok(tempi.pausa >= 2500 && tempi.pausa <= 4000, 'qualche secondo per leggere la carta');
+  assert.ok(tempi.fine > tempi.inizio[1] + tratti[1].passi.length * tempi.passi[1], 'finestre e importi aspettano la fine di tutto');
+  // Ogni tratto ha il suo ritmo: il giro lungo della carta non accelera i passi del lancio.
+  assert.equal(tempi.passi[0], t.tempiPercorso([tratti[0]]).passi[0]);
+  // Con "Animazioni veloci" la pausa si accorcia, ma resta il tempo di leggere.
+  assert.ok(t.pausaCarta(true) < t.pausaCarta(false) && t.pausaCarta(true) >= 1500);
+
+  // Un lancio senza carta: un tratto solo, nessuna pausa, come prima.
+  const semplice = t.trattiPercorso(3, 8, libero, g, [{ tipo: 'movimento', giocatoreId: A, dati: { da: 3, a: 8, passi: 5, causa: 'dadi' } }]);
+  assert.deepEqual(semplice, [{ passi: [4, 5, 6, 7, 8], carta: false }]);
+  assert.deepEqual(t.tempiPercorso(semplice, { ritardo: 700 }).carte, []);
+
+  // "Andate in prigione" pescata da una carta: si arriva sulla casella, si legge, poi il salto.
+  const p = H.arrivaSu(inCima(H.nuovaPartita(2), 'imprevisti', 'vaiInPrigione'), A, 7, 3, 2);
+  const inCella = p.stato.giocatori.find((x) => x.id === A);
+  assert.equal(inCella.inPrigione, true);
+  assert.deepEqual(t.trattiPercorso(2, 10, libero, inCella, p.stato.log),
+    [{ passi: [3, 4, 5, 6, 7], carta: false }, { passi: [10], carta: true }]);
+  // In prigione per la casella o per tre doppi: un salto solo, senza pausa.
+  assert.deepEqual(t.trattiPercorso(25, 10, libero, { id: A, inPrigione: true }, []), [{ passi: [10], carta: false }]);
+
+  // "Tre passi indietro" da 36 porta su Probabilità (33), che può spostare ancora: due pause.
+  const mov = (da, a, passi, causa) => ({ tipo: 'movimento', giocatoreId: A, dati: { da, a, passi, causa } });
+  const catena = t.trattiPercorso(31, 0, libero, g, [mov(31, 36, 5, 'dadi'), mov(36, 33, -3, 'carta'), mov(33, 0, 7, 'carta')]);
+  assert.deepEqual(catena.map((x) => x.carta), [false, true, true]);
+  assert.equal(t.tempiPercorso(catena).carte.length, 2);
+
+  // La carta si gira all'orario dato dal percorso, non alla fine del movimento.
+  const carta = corpoDi('aggiornaCarta');
+  assert.match(carta, /ist\.carteAlle/);
+  assert.match(corpoDi('aggiornaPedine'), /ist\.carteAlle = tempi\.carte\.map/);
+  // Da vicino (telefono) la vista va sulla carta quando si gira: prima restava tagliata sul bordo.
+  assert.match(carta, /carta\.hidden = false;\s*centraSuCarta\(ist\);/);
+  assert.match(corpoDi('centraSuCarta'), /ist\.camera\.pan = 0;\s*applicaCamera\(ist\);/);
 });

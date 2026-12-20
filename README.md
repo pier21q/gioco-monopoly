@@ -219,6 +219,12 @@ dall'ordine e le sue proprietà tornano alla banca, senza aste.
   («Aggiudicata a Bruno») e poi si chiude da sola.
 - **Bancarotta.** A chi fallisce una finestra spiega che per lui la partita
   finisce lì e che può restare a guardare.
+- **Carte che spostano la pedina.** Quando un Imprevisto o una Probabilità
+  manda la pedina su un'altra casella (o in prigione), la pedina si ferma
+  sulla casella della carta, la carta si gira e resta da leggere per quasi 3
+  secondi; solo dopo la pedina va dove dice la carta. Con «Animazioni veloci»
+  la pausa scende a 1,7 secondi. Sul telefono la vista si sposta sulla carta
+  mentre la si legge e poi torna a seguire la pedina.
 - **Come si gioca.** La finestra «Regole» ha in cima un riassunto in sette
   righe per chi non ha mai giocato.
 
