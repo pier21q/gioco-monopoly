@@ -13,7 +13,7 @@
  *       → { stato, eventi }: fa avanzare la partita se un disconnesso la blocca
  *
  * Nessuno stato interno, nessun I/O: `random` e `ora` sono iniettati.
- * Lo stato in ingresso non viene mai mutato (structuredClone); in caso di
+ * Lo stato in ingresso non viene mai mutato (storia.copiaStato); in caso di
  * errore non si produce nessun evento.
  *
  * Le primitive condivise (pagamenti, debiti, aste, turno) sono in nucleo.js;
@@ -24,6 +24,7 @@ const N = require('./nucleo');
 const scambi = require('./scambi');
 const bancarotta = require('./bancarotta');
 const ordine = require('./ordine');
+const storia = require('./storia');
 const REG = require('./regole');
 
 const { errore, euro, casella, emetti, trova, nomeDi, voceDi, TAB } = N;
@@ -145,6 +146,8 @@ function giocatoreBase(g, denaro) {
     cartePrigione: 0,
     connesso: g.connesso !== false,
     fallito: false,
+    // Solo sui giocatori guidati dal computer (bot.js): gli altri non hanno il campo.
+    ...(g.bot ? { bot: true } : {}),
   };
 }
 
@@ -264,6 +267,7 @@ function creaPartita(o) {
   if (!lancioIniziale) {
     stato.log.push(N.evento('turno', primo.id, `Turno 1: tocca ${N.aChi(primo.nome)}`, { giocatoreId: primo.id, numero: 1 }, t));
   }
+  storia.inizia(stato);
   return stato;
 }
 
@@ -312,11 +316,18 @@ function prossimoGiocatore(stato) {
  * Copia dello stato destinata ai client: senza mazzi e contatori interni, con
  * `azioni` = { giocatoreId: [tipi ammessi adesso] } calcolato dal motore, così
  * il client non deve ricopiare le regole per sapere quali pulsanti attivare.
+ * I dati del racconto (`storia`) restano sul server fino alla fine: a partita
+ * finita i client ne ricevono il riassunto in `racconto`.
  */
 function statoPubblico(stato) {
-  const pubblico = structuredClone(stato);
+  const pubblico = storia.copiaStato(stato);
   delete pubblico.mazzi;
   delete pubblico.contatoreScambi;
+  delete pubblico.storia;
+  if (stato.fase === 'finePartita') {
+    const racconto = storia.riassunto(stato);
+    if (racconto) pubblico.racconto = racconto;
+  }
   pubblico.azioni = {};
   for (const g of stato.giocatori || []) pubblico.azioni[g.id] = azioniDisponibili(stato, g.id);
   return pubblico;
@@ -1145,6 +1156,7 @@ const GESTORI = {
 /** Chiude l'azione: saldo automatico dei debiti, versione, log. */
 function concludi(stato, nuovo, ctx) {
   N.saldaDebiti(nuovo, ctx);
+  storia.aggiorna(stato, nuovo, ctx.eventi);
   nuovo.versione = (stato.versione || 0) + 1;
   nuovo.aggiornataIl = ctx.t;
   N.appendiLog(nuovo, ctx.eventi);
@@ -1175,7 +1187,7 @@ function applicaAzione(stato, giocatoreId, azione, contesto = {}) {
   const permesso = verificaPermesso(stato, g0, azione.tipo);
   if (permesso) return permesso;
 
-  const nuovo = N.normalizzaStato(structuredClone(stato));
+  const nuovo = N.normalizzaStato(storia.copiaStato(stato));
   const g = trova(nuovo, giocatoreId);
   const ctx = N.creaContesto(contesto);
   if (typeof contesto.motivo === 'string') ctx.motivo = contesto.motivo;
@@ -1201,7 +1213,7 @@ function sblocca(stato, giocatoreId, contesto, motivo) {
   const g0 = stato && trova(stato, giocatoreId);
   if (!g0 || g0.fallito || stato.fase === 'lobby' || stato.fase === 'finePartita') return { stato, eventi: [] };
 
-  const nuovo = N.normalizzaStato(structuredClone(stato));
+  const nuovo = N.normalizzaStato(storia.copiaStato(stato));
   const g = trova(nuovo, giocatoreId);
   const ctx = N.creaContesto(contesto);
   const disconnesso = motivo === 'disconnesso';
@@ -1270,7 +1282,7 @@ function gestisciInattivita(stato, giocatoreId, contesto = {}) {
 function scadeScambio(stato, scambioId, contesto = {}) {
   const sc = stato && stato.scambio;
   if (!sc || sc.id !== scambioId) return { stato, eventi: [] };
-  const nuovo = N.normalizzaStato(structuredClone(stato));
+  const nuovo = N.normalizzaStato(storia.copiaStato(stato));
   const ctx = N.creaContesto(contesto);
   nuovo.scambio = null;
   const dopo = Number.isFinite(contesto.secondi) ? ` in ${contesto.secondi} secondi` : '';

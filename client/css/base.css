@@ -992,6 +992,25 @@ a {
   color: var(--colore-su-primario);
 }
 
+/* «Togli», accanto a un avversario guidato dal computer: area comoda, segno discreto. */
+.sala__togli {
+  min-height: var(--area-tocco);
+  margin-block: calc(-1 * var(--spazio-2));
+  padding: 0 var(--spazio-2);
+  border: 0;
+  background: none;
+  color: var(--colore-testo);
+  font: inherit;
+  font-size: var(--testo-s);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.sala__etichette {
+  align-items: center;
+}
+
 .sala__posto-libero {
   display: flex;
   align-items: center;

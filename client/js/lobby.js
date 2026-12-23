@@ -172,7 +172,7 @@ export function render(radice, stato, dispatch) {
   }
 
   if (vista === 'ingresso') aggiornaIngresso(radice, stato);
-  else if (vista === 'sala') aggiornaSala(radice, stato);
+  else if (vista === 'sala') aggiornaSala(radice, stato, dispatch);
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +527,15 @@ function costruisciSala(radice, dispatch) {
     pulsanteRegole,
   );
 
+  // Avversari guidati dal computer: nome e colore li sceglie il server.
+  const pulsanteBot = el('button', {
+    type: 'button',
+    id: 'sala-aggiungi-bot',
+    classe: 'pulsante pulsante--secondario',
+    hidden: true,
+    onclick: () => dispatch({ tipo: 'aggiungiBot' }),
+  }, 'Aggiungi un computer');
+
   const pulsanteEsci = el('button', {
     type: 'button',
     classe: 'pulsante pulsante--pericolo',
@@ -559,6 +568,7 @@ function costruisciSala(radice, dispatch) {
           'aria-live': 'polite',
           'aria-relevant': 'additions removals',
         }),
+        pulsanteBot,
       ),
       riquadroRegole,
       el('div', { classe: 'sala__comandi' },
@@ -597,7 +607,7 @@ export function statoSala(partita, mioId) {
       testo = `Servono almeno ${MIN_GIOCATORI} giocatori`;
       dettaglio = piena
         ? 'Aspetta che gli altri si ricolleghino: poi puoi avviare la partita.'
-        : 'Manda il link a un amico: appena entra puoi avviare la partita.';
+        : 'Manda il link a un amico, oppure aggiungi un avversario guidato dal computer.';
     } else if (piena) {
       testo = 'Ci siamo tutti: tocca a te avviare';
       dettaglio = 'Scegli le regole e avvia la partita.';
@@ -661,7 +671,7 @@ function riordina(lista, voci) {
   }
 }
 
-function aggiornaSala(radice, stato) {
+function aggiornaSala(radice, stato, dispatch) {
   const partita = stato.partita;
   const mioId = stato.io && stato.io.giocatoreId;
   const giocatori = partita.giocatori || [];
@@ -692,15 +702,17 @@ function aggiornaSala(radice, stato) {
   // L'avviso sul link che funziona solo qui serve a chi sta invitando.
   if (notaLocale) notaLocale.hidden = compatta || !linkSoloLocale(link);
 
-  // Elenco giocatori (non contiene elementi focalizzabili). Le righe che non
-  // cambiano restano gli stessi nodi: così l'elenco `aria-live` annuncia solo
+  // Elenco giocatori (di focalizzabile c'è solo «Togli», accanto ai computer e
+  // per chi guida). Le righe che non cambiano restano gli stessi nodi: così l'elenco `aria-live` annuncia solo
   // chi entra o esce, e solo la riga di chi è appena entrato fa l'animazione
   // d'ingresso (base.css, `.sala__giocatore--nuovo`).
   const lista = radice.querySelector('#sala-giocatori');
-  const firma = JSON.stringify([giocatori.map((g) => [g.id, g.nome, g.colore, g.connesso]), partita.hostId, mioId]);
+  let spostaFocus = false;
+  const firma = JSON.stringify([giocatori.map((g) => [g.id, g.nome, g.colore, g.connesso, g.bot]), partita.hostId, mioId, sonoHost]);
   if (lista.dataset.firma !== firma) {
     // Al primo disegno entra tutta la vista insieme: nessuna riga è "nuova".
     const giaDisegnata = Boolean(lista.dataset.firma);
+    const avevaFocus = lista.contains(document.activeElement);
     lista.dataset.firma = firma;
     const righe = new Map();
     const postiLiberi = [];
@@ -711,13 +723,22 @@ function aggiornaSala(radice, stato) {
     const voci = giocatori.map((g) => {
       const guida = g.id === partita.hostId;
       const io = g.id === mioId;
-      const firmaRiga = JSON.stringify([g.nome, g.colore, g.connesso, guida, io]);
+      const firmaRiga = JSON.stringify([g.nome, g.colore, g.connesso, guida, io, Boolean(g.bot), sonoHost]);
       const vecchia = righe.get(String(g.id));
       if (vecchia && vecchia.dataset.firma === firmaRiga) return vecchia;
       const etichette = [];
       if (guida) etichette.push(el('span', { classe: 'etichetta etichetta--host' }, ETICHETTA_GUIDA));
       if (io) etichette.push(el('span', { classe: 'etichetta etichetta--io' }, 'tu'));
+      if (g.bot) etichette.push(el('span', { classe: 'etichetta' }, 'computer'));
       if (!g.connesso) etichette.push(el('span', { classe: 'etichetta' }, 'disconnesso'));
+      if (g.bot && sonoHost) {
+        etichette.push(el('button', {
+          type: 'button',
+          classe: 'sala__togli',
+          'aria-label': `Togli ${g.nome}`,
+          onclick: () => dispatch({ tipo: 'cacciaGiocatore', giocatoreId: g.id }),
+        }, 'Togli'));
+      }
       const colore = COLORI.find((c) => c.valore === g.colore);
       return el('li', {
         classe: `sala__giocatore${io ? ' sala__giocatore--io' : ''}${g.connesso ? '' : ' sala__giocatore--disconnesso'}`
@@ -736,9 +757,16 @@ function aggiornaSala(radice, stato) {
         || el('li', { classe: 'sala__posto-libero', 'aria-hidden': 'true' }, 'Posto libero'));
     }
     riordina(lista, voci);
+    // Tolto il computer su cui stava il focus: si riparte dal pulsante per aggiungerne.
+    if (avevaFocus && !lista.contains(document.activeElement)) spostaFocus = true;
     const titolo = radice.querySelector('#sala-giocatori-titolo');
     titolo.textContent = `Giocatori (${giocatori.length} di ${MAX_GIOCATORI})`;
   }
+
+  const pulsanteBot = radice.querySelector('#sala-aggiungi-bot');
+  pulsanteBot.hidden = !sonoHost || giocatori.length >= MAX_GIOCATORI;
+  pulsanteBot.disabled = stato.connessione !== 'connesso';
+  if (spostaFocus && !pulsanteBot.hidden) pulsanteBot.focus();
 
   // Avvio: solo chi guida la stanza, con almeno 2 giocatori connessi. Lo stato
   // è già scritto in cima: qui resta soltanto il motivo del pulsante spento.

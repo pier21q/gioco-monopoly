@@ -34,7 +34,7 @@ export const AZIONI_GIOCO = Object.freeze([
 export const MESSAGGI_PROTOCOLLO = Object.freeze([
   'creaStanza', 'entraStanza', 'avviaPartita', 'riconnetti', 'esciStanza',
   'chiudiStanza', 'cacciaGiocatore', 'cediAdmin', 'lasciaAdmin', 'impostaRegole', 'prendoTempo',
-  'tempoScambio', 'rivincita',
+  'tempoScambio', 'rivincita', 'aggiungiBot',
 ]);
 
 /** Dove il browser ricorda la chiave del link da admin. */
@@ -1027,7 +1027,9 @@ async function avvia() {
       }
       if (vista === 'lobby') {
         tabelloneDi = null;
-        dialoghi?.chiudiTutti?.();
+        // La stanza chiusa a partita finita non porta via la classifica che si sta leggendo.
+        const finita = prima?.partita?.fase === 'finePartita' && !stato.partita;
+        if (!finita || !dialoghi?.tieniFinale?.()) dialoghi?.chiudiTutti?.();
       } else if (daLobby && prima && prima.partita) {
         // Si arriva in partita dalla sala d'attesa: focus sul contenuto.
         el.app.focus({ preventScroll: true });

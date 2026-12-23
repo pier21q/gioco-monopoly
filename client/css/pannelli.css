@@ -2176,6 +2176,169 @@
   background: var(--pn-primario-tenue);
 }
 
+/* Racconto della partita (racconto.js): il grafico sta su un foglio avorio,
+   perché i colori delle pedine sul feltro scuro non si leggono. */
+.grafico {
+  --foglio-testo: #14231e;
+  --foglio-tenue: #56594b;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--avorio, #f7f0dc);
+  color: var(--foglio-testo);
+}
+
+.grafico__titolo {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: var(--testo-s, 0.875rem);
+  font-weight: 700;
+}
+
+.grafico__quando {
+  font-variant-numeric: tabular-nums;
+}
+
+.grafico__disegno {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.grafico__griglia line {
+  stroke: #dfd6bb;
+  stroke-width: 1;
+}
+
+.grafico__griglia text {
+  fill: var(--foglio-tenue);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grafico__cursore {
+  stroke: var(--foglio-tenue);
+  stroke-width: 1;
+}
+
+.grafico__linee polyline {
+  fill: none;
+  stroke: color-mix(in srgb, var(--colore) 84%, #14231e);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.grafico__filo {
+  stroke: var(--foglio-tenue);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.grafico__segni circle {
+  fill: var(--colore);
+  stroke: var(--avorio, #f7f0dc);
+  stroke-width: 2;
+}
+
+.grafico__segni text {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.grafico__barra {
+  width: 100%;
+  min-height: 2rem;
+  margin: 0;
+  accent-color: #14533f;
+  cursor: pointer;
+}
+
+.grafico__barra:focus-visible {
+  outline: 3px solid #14533f;
+  outline-offset: 2px;
+}
+
+.grafico__legenda {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.35rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grafico__voce {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: var(--testo-s, 0.875rem);
+}
+
+.grafico__sigla {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--colore);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.grafico__nome {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grafico__valore {
+  margin-left: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fatti {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem 1.5rem;
+  margin: 0;
+}
+
+.fatti__voce {
+  min-width: 0;
+}
+
+.fatti dt {
+  color: var(--pn-tenue);
+  font-size: var(--testo-s, 0.875rem);
+}
+
+.fatti dd {
+  margin: 0;
+}
+
+.fatti .fatti__valore {
+  font-family: var(--pn-titoli);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.fatti .fatti__testo {
+  margin-top: 0.25rem;
+  font-size: var(--testo-s, 0.875rem);
+}
+
 /* Finestra "Regole della partita". */
 .scelta-regola {
   display: grid;

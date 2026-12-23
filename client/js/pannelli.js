@@ -963,6 +963,7 @@ function voceGiocatore(p, g, mio) {
   if (diTurno) distintivi.push(['turno', 'di turno']);
   if (g.fallito) distintivi.push(['pericolo', dialoghi.haAbbandonato(p, g.id) ? 'ha abbandonato' : 'in bancarotta']);
   if (g.inPrigione && !g.fallito) distintivi.push(['avviso', `in prigione, tentativo ${Math.min(3, (g.turniInPrigione || 0) + 1)} di 3`]);
+  if (g.bot) distintivi.push(['neutro', 'computer']);
   if (!g.connesso && !g.fallito) distintivi.push(['neutro', 'disconnesso']);
   if (g.cartePrigione > 0) distintivi.push(['neutro', g.cartePrigione === 1 ? '1 carta esci gratis' : `${g.cartePrigione} carte esci gratis`]);
 
@@ -1076,7 +1077,7 @@ export function testoEvento(ev, p) {
   const d = ev.dati || {};
   const chi = nomeDi(p, ev.giocatoreId, { banca: 'La banca' });
   switch (ev.tipo) {
-    case 'giocatoreEntrato': return `${d.nome || chi} entra nella stanza`;
+    case 'giocatoreEntrato': return `${d.nome || chi} entra nella stanza${d.bot ? ': gioca il computer' : ''}`;
     case 'giocatoreUscito': return `${chi} esce dalla stanza`;
     case 'connessione': return d.connesso ? `${chi} si è riconnesso` : `${chi} si è disconnesso`;
     case 'partitaIniziata': return `La partita comincia: ${d.denaroIniziale ? `${euro(d.denaroIniziale)} a testa` : 'buon divertimento'}${d.costruzione === 'sosta' ? '. Si costruisce solo sul colore su cui ci si ferma' : ''}`;

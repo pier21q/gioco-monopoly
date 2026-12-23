@@ -607,6 +607,13 @@ function collegaSocket(socket, { publicUrl, random, ora, ip = null, chiaveAdmin 
       return stanze.diffondiAggiornamento(ctx.stanza, esito.eventi);
     },
 
+    aggiungiBot(m) {
+      if (!inStanza()) return inviaErrore(socket, 'NON_IN_STANZA', { rif: m.rif });
+      const esito = stanze.aggiungiBot(ctx.stanza, ctx.giocatoreId, { ora });
+      if (esito.errore) return inviaErrore(socket, esito.errore.codice, extraErrore(esito.errore, m.rif));
+      return stanze.diffondiAggiornamento(ctx.stanza, esito.eventi);
+    },
+
     avviaPartita(m) {
       if (!inStanza()) return inviaErrore(socket, 'NON_IN_STANZA', { rif: m.rif });
       const esito = stanze.avvia(ctx.stanza, ctx.giocatoreId, { random, ora, regole: m.regole });

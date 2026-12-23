@@ -28,6 +28,7 @@
 
 import { CASELLE, GRUPPI } from '/dati/tabellone.js';
 import { REGOLE, PREDEFINITE } from '/dati/regole.js';
+import { racconto } from '/js/racconto.js';
 
 const CAUZIONE = 50;
 
@@ -902,6 +903,23 @@ export function aggiorna(statoClient, dispatch) {
   ctx.versione = versione;
   if (ctx.def.aggiorna) ctx.def.aggiorna(ctx);
   else if (ctx.def.vivo) ridisegna(ctx);
+}
+
+/**
+ * La stanza si è chiusa a partita finita: la finestra finale, se è aperta,
+ * resta lì con classifica e racconto, da leggere con calma; spariscono solo il
+ * conto alla rovescia e la rivincita, che non si può più fare.
+ * @returns {boolean} true se c'era una finestra finale da tenere aperta
+ */
+export function tieniFinale() {
+  const ctx = corrente;
+  if (!ctx || ctx.def !== TIPI.finePartita || ctx.inUscita || !ctx.dialog.open) return false;
+  ctx.corpoEl.querySelectorAll('[data-stanza-aperta]').forEach((n) => n.remove());
+  const chiudi = chiudiPulsante(ctx, 'Chiudi', { primario: true });
+  const avevaFocus = ctx.piedeEl.contains(document.activeElement);
+  ctx.piedeEl.replaceChildren(chiudi);
+  if (avevaFocus) chiudi.focus();
+  return true;
 }
 
 export function chiudiTutti() {
@@ -2657,6 +2675,8 @@ TIPI.finePartita = {
   titolo: () => 'Partita finita',
   // Con la rivincita la stanza torna in sala d'attesa: la classifica si chiude da sola.
   valido: (ctx) => !ctx.p || ctx.p.fase === 'finePartita',
+  // Non il cursore del grafico: la finestra si aprirebbe già scorsa in basso.
+  focusIniziale: (ctx) => ctx.piedeEl.querySelector('.btn'),
   corpo(ctx) {
     const p = ctx.p;
     if (!p) return null;
@@ -2675,10 +2695,12 @@ TIPI.finePartita = {
         el('span', { class: 'classifica__nome', text: g.id === ctx.mio ? `${g.nome} (tu)` : g.nome }),
         el('span', { class: 'classifica__valore', text: g.fallito ? (ritirati.has(g.id) ? 'ha abbandonato' : 'bancarotta') : euro(patrimonio(p, g.id)) })))),
       el('p', { class: 'testo-secondario', text: 'Il patrimonio conta denaro, proprietà al prezzo di listino (metà se ipotecate) e case al costo di costruzione.' }),
+      ...racconto(p, ctx.mio),
+      // Quello che vale solo finché la stanza c'è (vedi tieniFinale).
       Number.isFinite(p.chiusuraAlle)
-        ? contoAllaRovescia(p.chiusuraAlle, p.chiusuraDurataMs || 30000, 'La stanza si chiude tra')
+        ? el('div', { 'data-stanza-aperta': true }, contoAllaRovescia(p.chiusuraAlle, p.chiusuraDurataMs || 30000, 'La stanza si chiude tra'))
         : null,
-      ctx.io ? el('p', { class: 'testo-secondario', text: 'Con «Rivincita» tornate tutti in sala d’attesa, con gli stessi nomi e colori: la stanza resta aperta e chi la guida avvia la nuova partita.' }) : null,
+      ctx.io ? el('p', { class: 'testo-secondario', 'data-stanza-aperta': true, text: 'Con «Rivincita» tornate tutti in sala d’attesa, con gli stessi nomi e colori: la stanza resta aperta e chi la guida avvia la nuova partita.' }) : null,
     ];
   },
   piede(ctx) {

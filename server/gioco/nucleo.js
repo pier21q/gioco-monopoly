@@ -328,7 +328,7 @@ function apriDebito(stato, ctx, d) {
   emetti(ctx, 'debito', g.id,
     `${g.nome} deve ${euro(d.importo)} ${aChi(nomeDi(stato, voce.creditoreId))} ma ha solo ${euro(g.denaro)}: `
       + 'deve vendere, ipotecare, scambiare o dichiarare bancarotta',
-    { creditoreId: voce.creditoreId, importo: voce.importo, motivo: voce.motivo });
+    { creditoreId: voce.creditoreId, importo: voce.importo, motivo: voce.motivo, ...(Number.isInteger(voce.casella) ? { casella: voce.casella } : {}) });
   if (stato.debito || stato.asta) {
     stato.debitiInAttesa.push(voce);
     return;
@@ -359,7 +359,7 @@ function saldaDebiti(stato, ctx) {
     trasferisci(stato, g.id, d.creditoreId, d.importo);
     if (!d.creditoreId) alPiatto(stato, d.motivo, d.importo);
     emetti(ctx, 'debitoSaldato', g.id, `${g.nome} salda il debito di ${euro(d.importo)} con ${nomeDi(stato, d.creditoreId)}`,
-      { creditoreId: d.creditoreId, importo: d.importo });
+      { creditoreId: d.creditoreId, importo: d.importo, motivo: d.motivo, ...(Number.isInteger(d.casella) ? { casella: d.casella } : {}) });
     chiudiDebito(stato, ctx);
   }
 }

@@ -65,7 +65,7 @@ server/
 client/               [claude-2] web root servito su /
   index.html
   css/…
-  js/app.js (entry + creaStore)  rete.js  lobby.js  tabellone.js  pannelli.js  dialoghi.js
+  js/app.js (entry + creaStore)  rete.js  lobby.js  tabellone.js  pannelli.js  dialoghi.js  racconto.js
 tests/
 ```
 
@@ -244,6 +244,7 @@ viene mescolato). Il turno passa al prossimo giocatore con `fallito: false`.
 | `cartePrigione` | 0–2 | carte "Uscite gratis di prigione" possedute (una per mazzo) |
 | `connesso` | bool | socket attivo; chi è disconnesso resta in partita e può riconnettersi col token |
 | `fallito` | bool | eliminato; non ha più beni né turni |
+| `bot` | `true` | solo sui giocatori guidati dal computer (`server/gioco/bot.js`); sulle persone il campo non c'è. Per il server sono sempre `connesso`, senza socket |
 
 ### 1.3 bis Admin
 
@@ -382,6 +383,17 @@ dipendere da questo campo. In compenso `statoPubblico` aggiunge `azioni`:
 `{ giocatoreId: [tipi] }` con il risultato di `azioniDisponibili` per ogni
 giocatore, che il client usa per accendere i pulsanti senza ricopiare le
 regole.
+
+Anche `storia` (i dati del racconto, `server/gioco/storia.js`) resta sul server.
+Solo in `finePartita` lo stato pubblico ha invece `racconto`:
+
+| Campo | Tipo | Note |
+|---|---|---|
+| `punti` | `[{ turno, valori: { [giocatoreId]: euro } }]` | patrimoni a fine turno, calcolati come nella classifica (0 per chi è fuori); al massimo 161, diradati nelle partite lunghe |
+| `affitto` | `{ importo, daId, aId, casella, turno, fatale } \| null` | l'affitto più caro chiesto; `fatale` se ha portato alla bancarotta |
+| `affare` | `{ casella, giocatoreId, speso, incassato, volte } \| null` | il possesso con la differenza migliore fra affitti incassati e spesa (acquisto e case) |
+
+`racconto` manca nelle partite salvate da una versione precedente.
 
 ### 1.9 bis Campi aggiuntivi (fase 2)
 
@@ -665,6 +677,7 @@ Usato dal motore; esportato per i test.
 | `riconnetti` | `codice`, `token` | `entrato` + `stato` (con il log **completo**) al mittente; poi `evento connessione` a tutti e `stato` agli altri (il mittente ha già quello completo, con la stessa versione: non lo riceve due volte) | Riassocia il socket al giocatore. Funziona anche in lobby. L'eventuale socket precedente dello stesso giocatore viene chiuso con codice `4001`. Ripetuto su un socket già in quella stanza con quel token: solo al mittente `entrato` + `stato` con la coda della cronaca (ultimi 30 eventi, §1.10), niente agli altri. |
 | `esciStanza` | — | `evento giocatoreUscito` + `stato` a tutti | Solo in `lobby`. In partita si esce con l'azione `abbandona` (§2.4); la semplice disconnessione lascia il giocatore in partita (`connesso: false`). |
 | `rivincita` | — | `evento rivincita` + `stato` (di `lobby`) a tutti; al mittente `errore` se rifiutata | Solo in `finePartita`, da qualunque giocatore della stanza ancora collegato (anche chi ha fatto bancarotta): la stanza non si chiude e torna in sala d'attesa (§3.4, punto 3). Errori: `FASE_ERRATA` fuori da `finePartita` (`dettagli: { fase }`, messaggio «La rivincita si può chiedere solo a partita finita»), `NON_IN_STANZA` se il socket non è in una stanza (anche perché nel frattempo è stata chiusa). |
+| `aggiungiBot` | — | `evento giocatoreEntrato` (con `bot: true`) + `stato` a tutti | Solo in `lobby` (`SOLO_IN_LOBBY`), solo host o admin (`NON_ADMIN`), con un posto libero (`STANZA_PIENA`). Nome e colore li sceglie il server. Si toglie con `cacciaGiocatore`. |
 | `ping` | — | `pong` | opzionale, keep-alive dal browser ogni 25 s |
 
 Gli altri messaggi (admin, regole, tempi) sono nella tabella di §3.7 Admin.
@@ -875,6 +888,7 @@ const stanze = require('./stanze');
 stanze.crea({ ora }) → Stanza                              // genera codice unico
 stanze.trova(codice) → Stanza | undefined                  // codice normalizzato
 stanze.entra(stanza, { nome, colore, socket, ora }) → { giocatore, token } | { errore }
+stanze.aggiungiBot(stanza, chiId, { ora }) → { giocatoreId, eventi } | { errore }   // un giocatore del computer, solo in lobby
 stanze.riconnetti(codice, token, socket) → { stanza, giocatore } | { errore }
 stanze.esci(stanza, giocatoreId) → void                    // solo in lobby
 stanze.disconnetti(stanza, giocatoreId, { ora, random }) → { eventi }   // connesso=false + timer di §3.4
@@ -888,6 +902,8 @@ stanze.diffondiAggiornamento(stanza, eventi, { completoPer?, giaAggiornato? }) �
                                                            // al socket `completoPer` lo stato va con il log completo (chi entra),
                                                            // al socket `giaAggiornato` vanno solo gli eventi (chi rientra ha già lo stato completo)
 stanze.sorvegliaDisconnessi(stanza, { ora, random }) → void   // programma i timer dei disconnessi bloccanti
+                                                           // e la prossima mossa dei giocatori del computer (una alla volta,
+                                                           // dopo bot.attesa; fermi se non è collegata nessuna persona)
 stanze.sbloccaDisconnesso(stanza, giocatoreId, { ora, random }) → void     // ciò che fa il timer dei 45 s
 stanze.bancarottaDisconnesso(stanza, giocatoreId, { ora, random }) → void  // ciò che fa il timer dei 3 minuti
 stanze.programmaInattivita(stanza, { ora, random }) → void   // timer d'inattività dei collegati (§3.4)
@@ -918,7 +934,7 @@ nella stanza ignorando maiuscole e segni diacritici (`protocollo.chiaveNome`).
 const P = require('./protocollo');
 P.MESSAGGI_CLIENT      // ['creaStanza','entraStanza','avviaPartita','azione','riconnetti','esciStanza','ping',
                        //  'autenticaAdmin','chiudiStanza','cacciaGiocatore','cediAdmin','lasciaAdmin','impostaRegole',
-                       //  'prendoTempo','tempoScambio','rivincita']
+                       //  'prendoTempo','tempoScambio','rivincita','aggiungiBot']
 P.MESSAGGI_SERVER      // ['stanzaCreata','entrato','stato','evento','errore','pong']
 P.ERRORI               // { NON_IL_TUO_TURNO: 'Non è il tuo turno', ... } (§7)
 P.COLORI_GIOCATORE     // palette §0.5
@@ -1275,7 +1291,7 @@ Esempi:
 
 | `tipo` | `dati` |
 |---|---|
-| `giocatoreEntrato` | `{ giocatoreId, nome, colore }` |
+| `giocatoreEntrato` | `{ giocatoreId, nome, colore, bot? }` |
 | `giocatoreUscito` | `{ giocatoreId }` |
 | `connessione` | `{ giocatoreId, connesso }` |
 | `partitaIniziata` | `{ ordine: [giocatoreId…], denaroIniziale, costruzione, regole, lancioIniziale }` |
@@ -1313,8 +1329,8 @@ Esempi:
 | `scambioProposto` | `{ scambio }` |
 | `scambioAccettato` | `{ scambio }` |
 | `scambioRifiutato` | `{ scambio, daId, motivo? }` (`daId` = chi ha rifiutato o ritirato; `daId: null` e `motivo: 'scaduto'` se è decaduto dopo 90 s senza risposta) |
-| `debito` | `{ creditoreId \| null, importo, motivo }` |
-| `debitoSaldato` | `{ creditoreId \| null, importo }` |
+| `debito` | `{ creditoreId \| null, importo, motivo, casella? }` |
+| `debitoSaldato` | `{ creditoreId \| null, importo, motivo, casella? }` |
 | `bancarotta` | `{ creditoreId \| null, proprieta: [indici], denaro }` |
 | `finePartita` | `{ vincitoreId }` |
 | `rivincita` | `{ giocatoreId }` (chi l'ha chiesta; testo «Anna propone la rivincita: si torna in sala d'attesa»). È il primo e unico evento della cronaca della sala d'attesa che segue (§3.4) |

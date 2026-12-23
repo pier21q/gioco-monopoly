@@ -117,6 +117,9 @@ pulsante **Gestisci la stanza** in alto, può:
   alla banca e all'asta) e non può più rientrare;
 - **Chiudi la stanza**: escono tutti e la partita finisce.
 
+In sala d'attesa l'host ha anche **Aggiungi un computer** (vedi «Avversari
+guidati dal computer»).
+
 Se l'host lascia la sala d'attesa, o in partita fa bancarotta, il ruolo passa
 al giocatore successivo. In partita passa anche se l'host perde la connessione
 e non rientra entro 45 secondi: va al primo giocatore collegato, così c'è
@@ -228,10 +231,41 @@ dall'ordine e le sue proprietà tornano alla banca, senza aste.
 - **Come si gioca.** La finestra «Regole» ha in cima un riassunto in sette
   righe per chi non ha mai giocato.
 
+## Avversari guidati dal computer
+
+Per giocare da soli, o per riempire i posti, in sala d'attesa chi guida la
+stanza preme **Aggiungi un computer**: entra un avversario con un nome e un
+colore liberi, segnato «computer». Se ne possono avere quanti sono i posti (fino
+a sei giocatori in tutto) e si tolgono con **Togli**; a partita iniziata non se
+ne aggiungono altri, e per toglierne uno si usa «Gestisci la stanza».
+
+- Seguono regole scritte nel gioco (`server/gioco/bot.js`): nessun servizio
+  esterno, nessun costo. Non guardano le carte né i dadi che verranno.
+- Comprano tenendo da parte del denaro, partecipano alle aste fino a un tetto,
+  costruiscono, ipotecano quando serve, rispondono agli scambi e ogni tanto ne
+  propongono uno per completare un colore.
+- Fanno una mossa alla volta e aspettano la fine dell'animazione, comprese le
+  carte da leggere.
+- Se tutte le persone si scollegano la partita aspetta; se una persona fa
+  bancarotta e resta a guardare, i computer continuano. Non diventano mai host
+  e non tengono aperta una stanza da soli.
+
 ## Fine partita e rivincita
 
 Quando resta un solo giocatore il tabellone festeggia il vincitore e dopo un
-paio di secondi si apre la classifica. Da lì chiunque sia ancora collegato,
+paio di secondi si apre la classifica, con il racconto della partita:
+
+- il grafico dei patrimoni, turno per turno: con il cursore sotto (o passando
+  sul grafico, o con le frecce) si leggono i valori di ogni momento;
+- l'**affare migliore**: la proprietà che ha incassato di più rispetto a quanto
+  è costata, case comprese, finché è rimasta allo stesso giocatore;
+- l'**affitto più caro** chiesto a qualcuno, anche se ha portato alla
+  bancarotta.
+
+Il racconto manca nelle partite cominciate prima di questa versione. Se intanto
+la stanza si chiude la finestra resta aperta, per leggerla con calma.
+
+Dalla classifica chiunque sia ancora collegato,
 anche chi ha fatto bancarotta, può premere **Rivincita**: la stanza non si
 chiude e tutti i collegati tornano in sala d'attesa con lo stesso codice, gli
 stessi nomi e colori e le regole della partita appena finita; chi era
@@ -410,8 +444,8 @@ Il gioco segue il regolamento classico dell'edizione italiana, in euro.
   i suoi beni passano al creditore; se il creditore è la banca, le proprietà
   vanno all'asta.
 - **Fine partita.** Vince l'ultimo giocatore rimasto. La classifica resta
-  sullo schermo per 30 secondi, poi la stanza si chiude da sola e tutti tornano
-  alla pagina iniziale; si chiude subito se escono tutti.
+  sullo schermo per 30 secondi, poi la stanza si chiude da sola e dietro torna
+  la pagina iniziale (la finestra, se è aperta, resta finché non la chiudi); si chiude subito se escono tutti.
 
 Cose che funzionano in modo diverso dal gioco da tavolo:
 
@@ -493,7 +527,7 @@ servirebbero account o un servizio di protezione davanti.
 | Situazione | Dopo quanto |
 |---|---|
 | Stanza creata in cui non è mai entrato nessuno | 2 minuti |
-| Tutti i giocatori scollegati (sala d'attesa o partita) | 10 minuti |
+| Tutte le persone scollegate, anche se ci sono avversari guidati dal computer | 10 minuti |
 | Sala d'attesa con un solo giocatore, senza che succeda niente | 30 minuti |
 | Partita finita | 30 secondi (subito, se escono tutti); non si chiude se qualcuno chiede la rivincita |
 | Nessun cambiamento, in qualunque stato | 2 ore |
@@ -605,6 +639,8 @@ server/
   salvataggio.js      salvataggio delle partite su file e ripristino all'avvio
   gioco/
     motore.js         regole del gioco: creaPartita e applicaAzione (funzioni pure)
+    bot.js            gli avversari guidati dal computer: quale mossa fare e quanto aspettare
+    storia.js         dati del racconto di fine partita (patrimoni, affitti, affari)
     ordine.js         lancio iniziale per decidere chi comincia, con gli spareggi
     regole.js         catalogo delle regole scelte prima di avviare (anche /dati/regole.js)
     nucleo.js         pagamenti, debiti, aste, turni
@@ -624,6 +660,7 @@ client/               pagine servite al browser, senza build
     suoni.js          suoni sintetizzati (Web Audio), senza file audio
     pannelli.js       giocatori, azioni del turno, cronaca
     dialoghi.js       finestre di dialogo (acquisto, asta, scambio, debito…) e notifiche
+    racconto.js       grafico e fatti della partita nella finestra finale
 tests/                tutti i test: motore, server, stanze, sicurezza, salvataggio, client, browser
 ```
 

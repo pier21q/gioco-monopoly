@@ -34,6 +34,7 @@ const P = require('./protocollo');
 const motore = require('./gioco/motore');
 const REGOLE = require('./gioco/regole');
 const N = require('./gioco/nucleo');
+const bot = require('./gioco/bot');
 
 const registro = new Map(); // codice → Stanza
 
@@ -87,6 +88,8 @@ const ID_STANZA = '_stanza';
 const ID_SCAMBIO = '_scambio';
 /** Chiave del timer che chiude la stanza a partita finita. */
 const ID_FINE = '_fine';
+/** Chiave del timer della prossima mossa dei giocatori del computer. */
+const ID_BOT = '_bot';
 
 /** Numero casuale in [0, 1) da crypto: codici stanza, dadi e mazzi non prevedibili. */
 function casualeSicuro() {
@@ -269,6 +272,14 @@ function liberaPosto() {
   return true;
 }
 
+/**
+ * C'è almeno una persona collegata? I giocatori del computer risultano sempre
+ * collegati ma non tengono aperta la stanza: senza nessuno che guarda si fermano.
+ */
+function qualcunoCollegato(stanza) {
+  return [...stanza.giocatori.values()].some((g) => g.connesso && !g.bot);
+}
+
 function coloreLibero(stanza) {
   const usati = new Set([...stanza.giocatori.values()].map((g) => g.colore));
   return P.COLORI_GIOCATORE.find((c) => !usati.has(c)) || P.COLORI_GIOCATORE[stanza.giocatori.size % P.COLORI_GIOCATORE.length];
@@ -310,6 +321,31 @@ function entra(stanza, { nome, colore, socket, ora = Date.now }) {
   const eventi = [evento('giocatoreEntrato', id, `${nomeOk} entra nella stanza`, { giocatoreId: id, nome: nomeOk, colore: coloreOk }, t)];
   sincronizzaLobby(stanza, eventi, t);
   return { giocatore, token, eventi };
+}
+
+/**
+ * Host o admin aggiungono in sala d'attesa un giocatore guidato dal computer:
+ * occupa un posto come gli altri, con il primo nome e il primo colore liberi.
+ * Si toglie con `caccia`, come un giocatore qualunque.
+ */
+function aggiungiBot(stanza, chiId, { ora = Date.now } = {}) {
+  if (!stanza) return errore('STANZA_INESISTENTE');
+  if (stanza.stato.fase !== 'lobby') return errore('SOLO_IN_LOBBY');
+  if (!puoComandare(stanza, chiId)) return errore('NON_ADMIN');
+  if (stanza.giocatori.size >= P.LIMITI.MAX_GIOCATORI) return errore('STANZA_PIENA');
+  const usati = new Set([...stanza.giocatori.values()].map((g) => P.chiaveNome(g.nome)));
+  // I nomi liberi non finiscono mai: sono il doppio dei posti.
+  const nome = bot.NOMI.find((n) => !usati.has(P.chiaveNome(n)));
+  let id = generaId();
+  while (stanza.giocatori.has(id)) id = generaId();
+  const colore = coloreLibero(stanza);
+  const t = ora();
+  // Il token serve solo a tenere la stessa forma degli altri: non viene mai dato a nessuno.
+  stanza.giocatori.set(id, { id, nome, colore, token: generaToken(), connesso: true, socket: null, disconnessoIl: null, bot: true });
+  const eventi = [evento('giocatoreEntrato', id, `${nome} entra nella stanza: gioca il computer`,
+    { giocatoreId: id, nome, colore, bot: true }, t)];
+  sincronizzaLobby(stanza, eventi, t);
+  return { giocatoreId: id, eventi };
 }
 
 /**
@@ -363,10 +399,12 @@ function esci(stanza, giocatoreId, { ora = Date.now } = {}) {
   const t = ora();
   if (stanza.adminId === giocatoreId) stanza.adminId = null;
   if (stanza.hostId === giocatoreId) {
-    const primo = stanza.giocatori.values().next().value;
+    const primo = [...stanza.giocatori.values()].find((x) => !x.bot);
     stanza.hostId = primo ? primo.id : null;
   }
   const eventi = [evento('giocatoreUscito', giocatoreId, `${g.nome} ha lasciato la stanza`, { giocatoreId }, t)];
+  // I giocatori del computer da soli non tengono aperta una stanza.
+  if ([...stanza.giocatori.values()].every((x) => x.bot)) stanza.giocatori.clear();
   sincronizzaLobby(stanza, eventi, t);
   if (stanza.giocatori.size === 0) {
     // Tutti sono usciti: la stanza si chiude subito e il codice torna libero.
@@ -388,7 +426,7 @@ function esci(stanza, giocatoreId, { ora = Date.now } = {}) {
 function rimuoviAssenteLobby(stanza, giocatoreId, { ora = Date.now } = {}) {
   const reg = stanza.giocatori.get(giocatoreId);
   if (!reg || reg.connesso || stanza.chiusa || stanza.stato.fase !== 'lobby') return null;
-  if (![...stanza.giocatori.values()].some((g) => g.connesso)) return null;
+  if (!qualcunoCollegato(stanza)) return null;
   const esito = esci(stanza, giocatoreId, { ora });
   return esito.errore ? null : esito;
 }
@@ -409,7 +447,7 @@ function disconnetti(stanza, giocatoreId, { ora = Date.now, random = casualeSicu
   g.socket = null;
   g.connesso = false;
   g.disconnessoIl = t;
-  if ([...stanza.giocatori.values()].every((x) => !x.connesso)) stanza.vuotaDal = t;
+  if (!qualcunoCollegato(stanza)) stanza.vuotaDal = t;
   const eventi = [evento('connessione', giocatoreId, `${g.nome} ha perso la connessione`, { giocatoreId, connesso: false }, t)];
   if (stanza.stato.fase === 'lobby') {
     sincronizzaLobby(stanza, eventi, t);
@@ -424,11 +462,11 @@ function disconnetti(stanza, giocatoreId, { ora = Date.now, random = casualeSicu
   return { eventi };
 }
 
-/** C'è almeno un giocatore non fallito con il socket collegato? */
+/** C'è almeno una persona non fallita con il socket collegato? (i giocatori del computer non contano) */
 function qualcunoInGara(stanza) {
   return stanza.stato.giocatori.some((g) => {
     const reg = stanza.giocatori.get(g.id);
-    return !g.fallito && Boolean(reg) && reg.connesso;
+    return !g.fallito && Boolean(reg) && reg.connesso && !reg.bot;
   });
 }
 
@@ -458,6 +496,54 @@ function sorvegliaDisconnessi(stanza, { ora = Date.now, random = casualeSicuro }
   sorvegliaScambio(stanza, { ora, random });
   programmaInattivita(stanza, { ora, random });
   sorvegliaFine(stanza, { ora });
+  sorvegliaBot(stanza, { ora, random });
+}
+
+/**
+ * Programma la prossima mossa dei giocatori del computer: una sola alla volta,
+ * dopo il tempo della scena sul tabellone più quello per «pensarci»
+ * (bot.attesa). Giocano finché c'è almeno una persona collegata, anche solo a
+ * guardare; se si scollegano tutti la partita aspetta il ritorno di qualcuno.
+ * Il timer riparte solo se la partita è andata avanti: una connessione o un
+ * messaggio qualunque non lo rimandano.
+ */
+function sorvegliaBot(stanza, { ora = Date.now, random = casualeSicuro } = {}) {
+  const stato = stanza.stato;
+  const timer = `${ID_BOT}|mossa`;
+  const ids = [...stanza.giocatori.values()].filter((g) => g.bot && g.connesso).map((g) => g.id);
+  const inCorso = !stanza.chiusa && ids.length > 0 && stato.fase !== 'lobby' && stato.fase !== 'finePartita'
+    && qualcunoCollegato(stanza);
+  if (!stanza.memoriaBot) stanza.memoriaBot = new Map();
+  // Qui la mossa serve solo a sapere se c'è e quanto pensarci: si decide di
+  // nuovo quando scatta il timer. La memoria è una copia, per non segnare niente.
+  const mossa = inCorso ? bot.prossima(stato, ids, { random, memoria: new Map(stanza.memoriaBot) }) : null;
+  if (!mossa) {
+    annullaTimer(stanza, ID_BOT);
+    stanza.attesaBot = null;
+    return;
+  }
+  const chiave = `${stanza.progresso}|${stato.scambio ? stato.scambio.id : ''}`;
+  if (stanza.attesaBot === chiave && stanza.timer.has(timer)) return;
+  stanza.attesaBot = chiave;
+  const scena = stato.log.filter((e) => e.t === stato.aggiornataIl);
+  programmaTimer(stanza, ID_BOT, 'mossa', bot.attesa(mossa.azione, scena, random), () => {
+    stanza.attesaBot = null;
+    muoviBot(stanza, ids, { ora, random });
+  });
+}
+
+/** Scaduta l'attesa: un giocatore del computer fa la sua mossa, come se l'avesse mandata lui. */
+function muoviBot(stanza, ids, { ora, random }) {
+  if (!qualcunoCollegato(stanza)) return;
+  const mossa = bot.prossima(stanza.stato, ids, { random, memoria: stanza.memoriaBot });
+  if (!mossa) return;
+  const esito = applica(stanza, mossa.giocatoreId, mossa.azione, { ora, random });
+  if (esito.errore) {
+    // Non deve succedere. La partita non si blocca: ci pensa il timer d'inattività.
+    console.error('[stanze] mossa del computer rifiutata', stanza.codice, mossa.azione.tipo, esito.errore.codice);
+    return;
+  }
+  diffondiAggiornamento(stanza, esito.eventi);
 }
 
 /**
@@ -469,7 +555,7 @@ function sorvegliaFine(stanza, { ora = Date.now } = {}) {
   const stato = stanza.stato;
   if (stanza.chiusa || !stato || stato.fase !== 'finePartita') return;
   const chiudi = () => chiudiStanza(stanza, messaggioFine(stanza));
-  if (![...stanza.giocatori.values()].some((g) => g.connesso)) {
+  if (!qualcunoCollegato(stanza)) {
     // Non subito: chi ci ha chiamato sta ancora lavorando sulla stanza.
     programmaTimer(stanza, ID_FINE, 'chiusura', 0, chiudi);
     return;
@@ -498,7 +584,7 @@ function messaggioFine(stanza) {
 function rivincita(stanza, giocatoreId, { ora = Date.now } = {}) {
   if (!stanza || stanza.chiusa) return errore('STANZA_INESISTENTE');
   const chi = stanza.giocatori.get(giocatoreId);
-  if (!chi || !chi.connesso) return errore('NON_IN_STANZA');
+  if (!chi || !chi.connesso || chi.bot) return errore('NON_IN_STANZA');
   const precedente = stanza.stato;
   if (precedente.fase !== 'finePartita') {
     const e = errore('FASE_ERRATA', { fase: precedente.fase });
@@ -513,13 +599,15 @@ function rivincita(stanza, giocatoreId, { ora = Date.now } = {}) {
   }
   if (!stanza.giocatori.has(stanza.adminId)) stanza.adminId = null;
   if (!stanza.giocatori.has(stanza.hostId)) {
-    stanza.hostId = stanza.adminId || stanza.giocatori.values().next().value.id;
+    stanza.hostId = stanza.adminId || [...stanza.giocatori.values()].find((g) => !g.bot).id;
   }
   stanza.finitaIl = null;
   stanza.vuotaDal = null;
   stanza.inattivita = null;
   stanza.saltiInattivita = 0;
   stanza.decisione = null;
+  stanza.memoriaBot = null;
+  stanza.attesaBot = null;
   stanza.scambioInAttesa = null;
   stanza.scambioIniziatoIl = null;
   stanza.scambioScadeIl = null;
@@ -598,7 +686,7 @@ function abbandonoDisconnesso(stanza, giocatoreId, { ora = Date.now, random = ca
 function eredeHost(stanza) {
   const collegato = (g) => {
     const reg = stanza.giocatori.get(g.id);
-    return Boolean(reg) && reg.connesso;
+    return Boolean(reg) && reg.connesso && !reg.bot;
   };
   const giocatori = stanza.stato.giocatori || [];
   return giocatori.find((g) => !g.fallito && collegato(g)) || giocatori.find(collegato) || null;
@@ -762,7 +850,11 @@ function staDecidendo(stanza) {
 function durataInattivita(stanza) {
   const stato = stanza.stato;
   const fase = stato.fase;
-  if (fase === 'mossa') return staDecidendo(stanza) ? TEMPI.INATTIVITA_DECISIONE_MS : TEMPI.INATTIVITA_FINE_TURNO_MS;
+  if (fase === 'mossa') {
+    // Il computer muove da sé dopo la scena: a lui i 15 secondi non servono.
+    const diTurno = stanza.giocatori.get(stato.turno.giocatoreId);
+    return staDecidendo(stanza) || (diTurno && diTurno.bot) ? TEMPI.INATTIVITA_DECISIONE_MS : TEMPI.INATTIVITA_FINE_TURNO_MS;
+  }
   if (fase === 'asta') return TEMPI.INATTIVITA_ASTA_MS;
   if (fase === 'ordine' || fase === 'lancioAffitto') return TEMPI.INATTIVITA_ORDINE_MS;
   if (fase === 'debito') return TEMPI.INATTIVITA_DEBITO_MS;
@@ -803,7 +895,8 @@ function programmaInattivita(stanza, { ora = Date.now, random = casualeSicuro } 
   const inCorso = !stanza.chiusa && stato && stato.fase !== 'lobby' && stato.fase !== 'finePartita'
     && qualcunoInGara(stanza);
   const daAspettare = inCorso ? motore.chiDeveAgire(stato) : [];
-  const vivi = inCorso ? stato.giocatori.filter((g) => !g.fallito).length : 0;
+  // Si contano le persone: il computer gioca sempre, non dice se c'è qualcuno davanti.
+  const vivi = inCorso ? stato.giocatori.filter((g) => !g.fallito && !g.bot).length : 0;
   if (!inCorso || daAspettare.length === 0 || stanza.saltiInattivita >= 2 * vivi) {
     annullaTimer(stanza, ID_STANZA);
     stanza.inattivita = null;
@@ -940,7 +1033,7 @@ function avvia(stanza, giocatoreId, { random = casualeSicuro, ora = Date.now, re
     stato = motore.creaPartita({
       codice: stanza.codice,
       hostId: stanza.hostId,
-      giocatori: connessi.map((g) => ({ id: g.id, nome: g.nome, colore: g.colore, connesso: true })),
+      giocatori: connessi.map((g) => ({ id: g.id, nome: g.nome, colore: g.colore, connesso: true, bot: Boolean(g.bot) })),
       random,
       ora,
       opzioni: { ...REGOLE.PREDEFINITE, ...scelte, lancioIniziale: lancioIniziale !== false },
@@ -1009,7 +1102,8 @@ function applica(stanza, giocatoreId, azione, { random = casualeSicuro, ora = Da
   stanza.stato = esito.stato;
   stanza.aggiornataIl = typeof esito.stato.aggiornataIl === 'number' ? esito.stato.aggiornataIl : ora();
   avanza(stanza, prima);
-  stanza.saltiInattivita = 0;
+  // Solo la mossa di una persona dice che qualcuno sta ancora giocando.
+  if (!stanza.giocatori.get(giocatoreId).bot) stanza.saltiInattivita = 0;
   sorvegliaDisconnessi(stanza, { ora, random });
   return { eventi: Array.isArray(esito.eventi) ? esito.eventi : [] };
 }
@@ -1150,7 +1244,7 @@ function pulisci({ ora = Date.now } = {}) {
         continue;
       }
     }
-    const vuota = stanza.giocatori.size === 0 || [...stanza.giocatori.values()].every((g) => !g.connesso);
+    const vuota = !qualcunoCollegato(stanza);
     const maiUsata = stanza.maiUsata && stanza.giocatori.size === 0 && t - stanza.creataIl > TEMPI.STANZA_MAI_USATA_MS;
     // Qualcuno ha creato la stanza, è entrato e l'ha lasciata aperta in una scheda.
     const solitaria = stanza.stato.fase === 'lobby' && stanza.giocatori.size === 1
@@ -1196,7 +1290,7 @@ function chiudiStanza(stanza, messaggio) {
  */
 function rendiAdmin(stanza, giocatoreId, { ora = Date.now } = {}) {
   const g = stanza.giocatori.get(giocatoreId);
-  if (!g || (stanza.adminId === giocatoreId && stanza.hostId === giocatoreId)) return [];
+  if (!g || g.bot || (stanza.adminId === giocatoreId && stanza.hostId === giocatoreId)) return [];
   if (stanza.adminId && stanza.adminId !== giocatoreId && stanza.giocatori.has(stanza.adminId)) return [];
   return passaAdmin(stanza, giocatoreId, `${g.nome} è l'admin della stanza`, ora());
 }
@@ -1215,7 +1309,7 @@ function cediAdmin(stanza, chiId, giocatoreId, { ora = Date.now } = {}) {
   const a = stanza.giocatori.get(giocatoreId);
   const inGara = stanza.stato.fase === 'lobby'
     || (stanza.stato.giocatori || []).some((x) => x.id === giocatoreId && !x.fallito);
-  if (!a || giocatoreId === chiId || !inGara) {
+  if (!a || a.bot || giocatoreId === chiId || !inGara) {
     const e = errore('GIOCATORE_NON_VALIDO');
     e.errore.messaggio = 'Puoi cedere l\'admin solo a un altro giocatore ancora in gioco';
     return e;
@@ -1290,13 +1384,14 @@ function puoComandare(stanza, giocatoreId) {
 /**
  * In partita l'host che fa bancarotta (o viene tolto) passa il ruolo al primo
  * giocatore ancora in gara, così la stanza ha sempre chi la comanda. L'admin
- * resta host comunque. Muta `stato` (già nuovo) e la stanza.
+ * resta host comunque. Un giocatore del computer non comanda: se restano in
+ * gara solo loro l'host fallito tiene il ruolo. Muta `stato` (già nuovo) e la stanza.
  */
 function aggiornaHost(stanza, stato) {
   if (!stato || stato.fase === 'lobby' || stanza.hostId === stanza.adminId) return;
   const host = stato.giocatori.find((g) => g.id === stanza.hostId);
   if (host && !host.fallito && stanza.giocatori.has(host.id)) return;
-  const nuovo = stato.giocatori.find((g) => !g.fallito && stanza.giocatori.has(g.id));
+  const nuovo = stato.giocatori.find((g) => !g.fallito && !g.bot && stanza.giocatori.has(g.id));
   if (!nuovo) return;
   stanza.hostId = nuovo.id;
   stato.hostId = nuovo.id;
@@ -1369,7 +1464,7 @@ function esporta() {
     creataDa: s.creataDa || null,
     maiUsata: Boolean(s.maiUsata),
     adminId: s.adminId || null,
-    giocatori: [...s.giocatori.values()].map((g) => ({ id: g.id, nome: g.nome, colore: g.colore, token: g.token })),
+    giocatori: [...s.giocatori.values()].map((g) => ({ id: g.id, nome: g.nome, colore: g.colore, token: g.token, ...(g.bot ? { bot: true } : {}) })),
     stato: s.stato,
   }));
 }
@@ -1396,11 +1491,13 @@ function importa(elenco, { ora = Date.now } = {}) {
     for (const g of d.giocatori) {
       if (!g || !P.REGEX_ID.test(String(g.id)) || !P.REGEX_TOKEN.test(String(g.token))) continue;
       giocatori.set(g.id, {
-        id: g.id, nome: String(g.nome), colore: String(g.colore), token: g.token, connesso: false, socket: null, disconnessoIl: null,
+        id: g.id, nome: String(g.nome), colore: String(g.colore), token: g.token, connesso: Boolean(g.bot), socket: null, disconnessoIl: null,
+        ...(g.bot ? { bot: true } : {}),
       });
     }
     const stato = structuredClone(d.stato);
-    for (const g of stato.giocatori) g.connesso = false;
+    // Il computer c'è sempre, ma aspetta che rientri qualcuno (sorvegliaBot).
+    for (const g of stato.giocatori) g.connesso = Boolean(giocatori.get(g.id) && giocatori.get(g.id).bot);
     registro.set(d.codice, {
       codice: d.codice,
       hostId: d.hostId ?? null,
@@ -1455,6 +1552,7 @@ module.exports = {
   aperteDa,
   liberaPosto,
   entra,
+  aggiungiBot,
   riconnetti,
   esci,
   disconnetti,

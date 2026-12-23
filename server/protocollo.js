@@ -103,6 +103,7 @@ const MESSAGGI_CLIENT = Object.freeze([
   'prendoTempo',
   'tempoScambio',
   'rivincita',
+  'aggiungiBot',
 ]);
 
 const MESSAGGI_SERVER = Object.freeze([
@@ -371,6 +372,11 @@ const VALIDATORI = {
   rivincita() {
     // Nessun campo: chi la chiede e in quale stanza lo dice il socket.
     return { ok: true, messaggio: { tipo: 'rivincita' } };
+  },
+
+  aggiungiBot() {
+    // Nome e colore li sceglie il server fra quelli liberi.
+    return { ok: true, messaggio: { tipo: 'aggiungiBot' } };
   },
 
   cediAdmin(m) {
